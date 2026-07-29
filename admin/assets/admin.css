@@ -1,0 +1,1119 @@
+/* ===== Fast Migration — admin UI ===== */
+
+.hostwpio-fm-wrap {
+        max-width: none;
+        /* HostWP.io's own brand accent (matches hostwp.io's site), used for
+           every "secondary but worth noticing" action across the plugin
+           (Start over, Re-install core link) so they read as
+           one consistent brand instead of a mix of blue/dark/gray. Kept
+           separate from the semantic colors used elsewhere (green = good
+           outcome, amber = caution/rollback, red = overwrites files) —
+           those signal MEANING and stay as-is. */
+        --hostwpio-fm-brand: #7000f4;
+        --hostwpio-fm-brand-hover: #5600c2;
+        --hostwpio-fm-brand-border: #5600c2;
+}
+
+/* Sticky top-of-page alert for genuinely urgent, "⚠ IMPORTANT"-tier
+   warnings only (e.g. a migrated .htaccess that could 403-lock the
+   destination). A real-site report showed the equivalent warning
+   lower in the page could be scrolled past or missed entirely if the
+   user wasn't watching at the exact moment it appeared, and by the
+   time the lockout happened there was no visible clue why. This stays
+   pinned just below the WP admin bar for the rest of the job — it
+   cannot be scrolled away from, and it's still there if the user
+   leaves the tab and comes back minutes later. */
+.hostwpio-fm-sticky-alert {
+        position: sticky;
+        top: 32px; /* sits directly under the WordPress admin bar */
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #b32d2e;
+        color: #fff;
+        font-weight: 600;
+        font-size: 13px;
+        line-height: 1.5;
+        padding: 10px 16px;
+        margin: 0 0 12px 0;
+        border-radius: 4px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.hostwpio-fm-sticky-alert .dashicons {
+        flex: 0 0 auto;
+        color: #fff;
+}
+
+@media screen and (max-width: 782px) {
+        .hostwpio-fm-sticky-alert {
+                top: 46px; /* WP admin bar grows taller on small screens */
+        }
+}
+
+/* .htaccess status notice, right under the intro tagline — two states,
+   never both. Per explicit design request: BOTH states share the same
+   light-orange "heads up" treatment already established elsewhere in
+   the plugin (see .hostwpio-fm-caching-tip's identical #fff8e5/#dba617
+   pair) rather than WordPress core's blue-vs-red notice-info/notice-
+   error colors — the calm "excluded by default" case and the genuine
+   403-lockout-risk "included" case are both just flavors of "worth a
+   glance", not full green/red semantic outcomes. The two states are
+   still told apart by icon (info vs. warning) and bold weight on the
+   danger text (see .hostwpio-fm-htaccess-status-danger below), not by
+   background color. Rounded to match every other bordered panel on the
+   page (.hostwpio-fm-card uses the same 8px). Top margin only (real
+   user-reported "too cramped" feedback, then a follow-up "too much
+   gap below" report once this had margin on both sides): the space
+   below is already provided by .hostwpio-fm-columns' own margin-top
+   further down the page — adding a bottom margin here on top of that
+   double-counted the gap, since nothing else visible sits between
+   this notice and the columns row (the wp-header-end marker and the
+   sticky-alert div are both zero-height/hidden by default). */
+.hostwpio-fm-htaccess-status {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 16px 0 0;
+        padding: 10px 14px;
+        background: #fff8e5;
+        border-left: 3px solid #dba617;
+        border-radius: 0 8px 8px 0;
+}
+
+.hostwpio-fm-htaccess-status .dashicons {
+        flex: 0 0 auto;
+        margin-top: 2px;
+        color: #8a5a00;
+}
+
+.hostwpio-fm-htaccess-status-danger {
+        font-weight: 600;
+}
+
+/* Every main-action button on the page (Prepare/Generate Key, Start
+   Migration, Run Security Check, Copy key, Site looks good confirm)
+   uses the brand accent instead of WordPress's default admin blue —
+   this is the single biggest visual signature of the plugin, so it's
+   the first thing to carry the brand. ":not(.hostwpio-fm-btn-highlight-ok)"
+   excludes the one button that's deliberately green for a different
+   reason (a positive outcome, not a call-to-action) so the two rules
+   don't fight each other. */
+.hostwpio-fm-wrap .button-primary:not( .hostwpio-fm-btn-highlight-ok ) {
+        background: var( --hostwpio-fm-brand );
+        border-color: var( --hostwpio-fm-brand-border );
+        color: #fff;
+}
+
+.hostwpio-fm-wrap .button-primary:not( .hostwpio-fm-btn-highlight-ok ):hover,
+.hostwpio-fm-wrap .button-primary:not( .hostwpio-fm-btn-highlight-ok ):focus {
+        background: var( --hostwpio-fm-brand-hover );
+        border-color: var( --hostwpio-fm-brand-hover );
+        color: #fff;
+}
+
+.hostwpio-fm-wrap .button-primary:not( .hostwpio-fm-btn-highlight-ok ):disabled {
+        background: var( --hostwpio-fm-brand ) !important;
+        border-color: var( --hostwpio-fm-brand-border ) !important;
+        color: #fff !important;
+        opacity: 0.6;
+}
+
+/* Marker WordPress core uses to relocate admin_notices output (see
+   admin/views/page.php). It has no visual purpose of its own. */
+.hostwpio-fm-wrap .wp-header-end {
+        margin: 0;
+        border: 0;
+        padding: 0;
+}
+
+.hostwpio-fm-header {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+}
+
+.hostwpio-fm-header h1 {
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        padding-right: 0;
+}
+
+.hostwpio-fm-credit {
+        font-size: 12px;
+        color: #787c82;
+}
+
+.hostwpio-fm-credit a {
+        text-decoration: none;
+        color: var( --hostwpio-fm-brand );
+        font-weight: 600;
+}
+
+/* Force the heart to actually be red everywhere. Without this, "❤"
+   (U+2764, no variation selector) defaults to plain TEXT presentation
+   in most desktop browsers/fonts — it inherits the surrounding grey
+   text color instead of showing as a colored emoji, which is exactly
+   what a real-site report showed (black in wp-admin). Setting an
+   explicit color here always wins for the text-presentation glyph. */
+.hostwpio-fm-heart {
+        color: #e0245e;
+}
+
+.hostwpio-fm-tagline {
+        font-size: 14px;
+        color: #50575e;
+        margin: 4px 0 0;
+}
+
+/* ===== Layout: 70/30 columns, duo row ===== */
+.hostwpio-fm-columns {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        margin-top: 16px;
+}
+
+.hostwpio-fm-main {
+        flex: 1 1 70%;
+        min-width: 0;
+}
+
+.hostwpio-fm-sidebar {
+        flex: 0 0 calc(30% - 20px);
+        max-width: 360px;
+}
+
+@media ( max-width: 1100px ) {
+        .hostwpio-fm-columns { flex-direction: column; }
+        .hostwpio-fm-sidebar { flex: 1 1 auto; width: 100%; max-width: none; }
+}
+
+/* ===== Cards ===== */
+.hostwpio-fm-card {
+        background: #fff;
+        border: 1px solid #dcdcde;
+        border-radius: 8px;
+        padding: 20px 24px;
+        margin-top: 16px;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+/* Give stacked paragraphs (e.g. the Security Check tab's intro text and
+   the "Good to know" card, both now split into readable chunks instead
+   of one dense block/bulleted list) proper breathing room between each
+   other, matching the clean single-paragraph feel of cards like "Why
+   it's fast". */
+.hostwpio-fm-card p.description + p.description,
+.hostwpio-fm-info-card p + p {
+        margin-top: 12px;
+}
+
+/* "Best practice" callout: this one is a positive recommendation (do
+   this), not neutral scope information like the other scope-note on
+   the Source tab — green matches the same meaning used everywhere
+   else in the UI (verified checkmarks, "looks good" button). */
+.hostwpio-fm-scope-note-ok .dashicons {
+        color: #1a7333;
+}
+
+.hostwpio-fm-info-card h3 {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0 0 10px;
+        font-size: 13px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #50575e;
+}
+
+.hostwpio-fm-info-card h3 .dashicons {
+        color: var( --hostwpio-fm-brand );
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+}
+
+.hostwpio-fm-info-card p,
+.hostwpio-fm-info-card li {
+        font-size: 13px;
+        color: #3c434a;
+        line-height: 1.55;
+}
+
+.hostwpio-fm-info-card ul,
+.hostwpio-fm-info-card ol {
+        margin: 0;
+        padding-left: 18px;
+}
+
+.hostwpio-fm-info-card li {
+        margin-bottom: 7px;
+}
+
+/* ===== Hosting Environment ===== */
+.hostwpio-fm-env-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-weight: 600;
+        font-size: 13px;
+        margin: 12px 0 6px;
+}
+
+.hostwpio-fm-env-head:first-child {
+        margin-top: 0;
+}
+
+.hostwpio-fm-tier-badge {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+}
+
+.hostwpio-fm-tier-turbo  { background: #e6f4ea; color: #1a7333; }
+.hostwpio-fm-tier-fast   { background: #e8f0fa; color: #1d4f8c; }
+.hostwpio-fm-tier-compat { background: #fdf0e0; color: #8a5a00; }
+
+ul.hostwpio-fm-env-list {
+        margin: 0;
+        /* Overrides the shared .hostwpio-fm-info-card ul padding-left: 18px
+           rule above — that rule exists for the numbered/bulleted lists
+           elsewhere in the sidebar, but this list already has its own
+           dashicon standing in for a bullet, so the inherited indent just
+           pushed everything right of where "Why it's fast"/"Good to know"
+           (plain <p> tags, zero indent) start. Flush left, to match. */
+        padding-left: 0;
+        list-style: none;
+}
+
+.hostwpio-fm-env-list li {
+        display: flex;
+        /* flex-start (not center): a wrapped two-line warning would otherwise
+           vertically center the icon against the WHOLE block, leaving an
+           awkward gap above the first line — flex-start keeps the icon
+           pinned to the top, flush with the first line, like a normal list. */
+        align-items: flex-start;
+        gap: 7px;
+        margin: 0 0 8px;
+        font-size: 12.5px;
+        line-height: 1.5;
+}
+
+.hostwpio-fm-env-list li:last-child {
+        margin-bottom: 0;
+}
+
+.hostwpio-fm-env-list .dashicons {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        /* Nudge down slightly so a single-line icon still optically centers
+           against that one line of text, instead of sitting a hair high. */
+        margin-top: 2px;
+}
+
+.hostwpio-fm-env-ok   .dashicons { color: #1a7333; }
+.hostwpio-fm-env-std  .dashicons { color: #a7aaad; }
+.hostwpio-fm-env-warn .dashicons { color: #b45f06; }
+.hostwpio-fm-env-warn { color: #8a5a00; }
+
+/* ===== Tabs ===== */
+.hostwpio-fm-tabs .nav-tab-wrapper {
+        margin-top: 16px;
+        border-bottom-color: #dcdcde;
+}
+
+.hostwpio-fm-tabs .nav-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+}
+
+/* Brand accent on the active tab — WP core's own .nav-tab-active has
+   no color of its own (just a plain gray/black underline), so this is
+   a natural, tasteful spot to carry the brand without looking loud. */
+.hostwpio-fm-tabs .nav-tab-active {
+        box-shadow: inset 0 -3px 0 var( --hostwpio-fm-brand );
+}
+
+.hostwpio-fm-tabs .nav-tab .dashicons {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        line-height: 16px;
+}
+
+/* ===== Progress ===== */
+.hostwpio-fm-progress-track {
+        position: relative;
+        height: 26px;
+        background: #f0f0f1;
+        border-radius: 13px;
+        overflow: hidden;
+        margin: 14px 0 8px;
+}
+
+.hostwpio-fm-progress-bar {
+        height: 100%;
+        width: 0;
+        background: linear-gradient(90deg, var( --hostwpio-fm-brand ), #9b4dfa);
+        border-radius: 13px;
+        transition: width 0.6s ease;
+        min-width: 10px;
+}
+
+.hostwpio-fm-progress-pct {
+        position: absolute;
+        top: 0;
+        right: 12px;
+        line-height: 26px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #1d2327;
+}
+
+.hostwpio-fm-progress-bar.hostwpio-fm-indeterminate {
+        width: 30% !important;
+        animation: hostwpio-fm-slide 1.6s ease-in-out infinite;
+}
+
+/* Rollback progress runs the bar visually backwards (100% → 0% as real
+   restore steps complete) — the amber tone matches the Rollback button
+   itself and other caution/undo accents elsewhere, so it's unmistakably
+   NOT a forward-moving migration even at a glance. */
+.hostwpio-fm-progress-bar.hostwpio-fm-rollback {
+        background: linear-gradient(90deg, #d98500, #b45f06) !important;
+}
+
+/* A FINISHED rollback (rollback_done) gets a calm, full, green bar —
+   the same "this is a good, complete outcome" language used elsewhere
+   in the plugin (the trophy banner, the "Site looks good" button) —
+   instead of staying amber/near-empty, which read as broken/stuck
+   rather than done. */
+.hostwpio-fm-progress-bar.hostwpio-fm-rollback-done {
+        background: linear-gradient(90deg, #1a7a3b, #2fb344) !important;
+}
+
+@keyframes hostwpio-fm-slide {
+        0%   { margin-left: 0; }
+        50%  { margin-left: 70%; }
+        100% { margin-left: 0; }
+}
+
+.hostwpio-fm-label {
+        font-size: 13px;
+        color: #3c434a;
+        min-height: 18px;
+        margin: 0 0 8px;
+}
+
+/* ===== Speed readout ===== */
+.hostwpio-fm-speed {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+        background: #f6f9fc;
+        border: 1px solid #dbe4ee;
+        border-radius: 8px;
+        padding: 12px 16px;
+        margin: 10px 0;
+        font-size: 12px;
+        color: #3c434a;
+}
+
+.hostwpio-fm-speed-node {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+}
+
+.hostwpio-fm-speed-node .dashicons {
+        color: var( --hostwpio-fm-brand );
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+}
+
+.hostwpio-fm-speed-arrow {
+        font-size: 18px;
+        color: var( --hostwpio-fm-brand );
+}
+
+.hostwpio-fm-speed-rate {
+        font-size: 13px;
+}
+
+.hostwpio-fm-speed-rate strong {
+        font-size: 16px;
+        color: #1d2327;
+}
+
+.hostwpio-fm-live-strip {
+        flex-basis: 100%;
+        font-size: 12px;
+        font-weight: 600;
+        color: var( --hostwpio-fm-brand );
+}
+
+.hostwpio-fm-speed-note {
+        flex-basis: 100%;
+        font-size: 11px;
+        color: #787c82;
+        font-style: italic;
+}
+
+.hostwpio-fm-caching-tip {
+        display: block;
+        background: #fff8e5;
+        border-left: 3px solid #dba617;
+        padding: 8px 12px;
+        border-radius: 0 6px 6px 0;
+        margin: 10px 0;
+}
+
+.hostwpio-fm-htaccess-default-note {
+        display: block;
+        margin-top: 4px;
+}
+
+.hostwpio-fm-caching-tip .dashicons {
+        color: #b26200;
+        margin-right: 4px;
+        vertical-align: text-bottom;
+}
+
+.hostwpio-fm-usp {
+        background: #f0fdf4;
+        border-left: 3px solid #2fb344;
+        padding: 8px 12px;
+        border-radius: 0 6px 6px 0;
+        font-size: 12.5px !important;
+}
+
+.hostwpio-fm-usp .dashicons {
+        color: #1a7333;
+        margin-right: 4px;
+        vertical-align: text-bottom;
+}
+
+/* ===== Messages ===== */
+.hostwpio-fm-errors p {
+        color: #b32d2e;
+        font-weight: 600;
+        margin: 4px 0;
+}
+
+.hostwpio-fm-warnings p {
+        color: #996800;
+        margin: 2px 0;
+        font-size: 12px;
+}
+
+/* ===== Integrity check ===== */
+.hostwpio-fm-integrity-row {
+        padding: 6px 0;
+        border-bottom: 1px solid #f0f0f1;
+        font-size: 13px;
+        line-height: 1.5;
+}
+
+.hostwpio-fm-integrity-row:last-child {
+        border-bottom: none;
+}
+
+.hostwpio-fm-integrity-ok strong {
+        color: #1a7a3b;
+}
+
+.hostwpio-fm-integrity-warn strong {
+        color: #b32d2e;
+}
+
+.hostwpio-fm-integrity-info strong {
+        color: #0a4b78;
+}
+
+.hostwpio-fm-integrity-muted {
+        color: #787c82;
+}
+
+.hostwpio-fm-integrity-muted strong {
+        color: #50575e;
+}
+
+/* Rows that resolve to a compact status chip instead of a long sentence
+   (not-on-wp.org, skipped, unreachable) — same scannable, badge-based
+   language as the Turbo/Fast/Compat tier badges elsewhere in the plugin,
+   so they read as calm/expected rather than looking like leftover text. */
+.hostwpio-fm-integrity-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        /* Defense in depth: a flex row has no width constraint of its own,
+           so a long, unbroken string in any child (long file paths, a long
+           plugin name with no spaces, etc.) can force this row wider than
+           its container and break the surrounding card's layout — this hit
+           real sites with long "Modified: wp-content/plugins/.../deeply/
+           nested/path.php, ..." messages. min-width: 0 lets this flex item
+           actually shrink below its content's natural width instead of
+           overflowing, and flex-wrap keeps the badge/chip readable if the
+           row still can't fit everything on one line. */
+        min-width: 0;
+        flex-wrap: wrap;
+}
+
+.hostwpio-fm-integrity-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+}
+
+.hostwpio-fm-integrity-name .dashicons {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #a7aaad;
+        flex-shrink: 0;
+}
+
+.hostwpio-fm-integrity-name strong {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+}
+
+.hostwpio-fm-integrity-msg {
+        color: #50575e;
+        /* Defense in depth alongside the JS-side fix that keeps long
+           "modified" file-path messages out of this header entirely — any
+           other unexpectedly long single word here (e.g. an unusually long
+           plugin/theme name with no spaces) can still wrap instead of
+           forcing the row wider than its container. */
+        overflow-wrap: anywhere;
+        min-width: 0;
+}
+
+.hostwpio-fm-integrity-chip {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: default;
+}
+
+.hostwpio-fm-integrity-chip-neutral { background: #f0f0f1; color: #50575e; }
+.hostwpio-fm-integrity-chip-unknown { background: #fdf0e0; color: #8a5a00; }
+
+/* "Update available" — independent of the modified/verified status, so
+   it's a small inline chip next to the name rather than replacing
+   anything else on the row. */
+.hostwpio-fm-integrity-update-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-left: 8px;
+        vertical-align: middle;
+}
+
+.hostwpio-fm-integrity-update-chip {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #50575e;
+        white-space: nowrap;
+}
+
+/* Matches the brand accent used for "Start over"
+   elsewhere in the plugin (see .hostwpio-fm-wrap) — this is a real
+   action (hands off to WordPress core's own update.php/update-core.php
+   flow), not just an informational badge, so it gets a real button. */
+.hostwpio-fm-integrity-update-btn {
+        border-color: var( --hostwpio-fm-brand ) !important;
+        color: var( --hostwpio-fm-brand ) !important;
+        font-weight: 600;
+        text-decoration: none;
+        padding: 0 8px !important;
+        line-height: 20px !important;
+        min-height: 22px !important;
+        height: 22px !important;
+        font-size: 11px !important;
+}
+
+.hostwpio-fm-integrity-update-btn:hover {
+        background: var( --hostwpio-fm-brand ) !important;
+        color: #fff !important;
+}
+
+/* The "what does modified mean" explanation is shown ONCE above the list
+   (not repeated per row — that got noisy with several flagged items). */
+.hostwpio-fm-integrity-modified-banner {
+        margin: 12px 0;
+}
+
+.hostwpio-fm-integrity-modified-banner p {
+        font-size: 12.5px;
+        line-height: 1.5;
+        margin: 0.4em 0;
+}
+
+/* "Modified" rows: the specific diff detail, and (when safe) a Fix
+   action — kept visually distinct from the one-line rows above so this
+   denser content doesn't feel like clutter. */
+.hostwpio-fm-integrity-detail {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: #8a5a00;
+        background: #fdf0e0;
+        border-radius: 4px;
+        padding: 4px 8px;
+        word-break: break-word;
+}
+
+.hostwpio-fm-integrity-fix-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 8px 0 2px;
+        flex-wrap: wrap;
+}
+
+
+/* Re-install-core link: same brand accent, OUTLINE style (not filled)
+   since it's a navigation link away from this page, not an in-place
+   action like Undo/Start over — the outline signals "this takes you
+   elsewhere" while still keeping the same brand color family. */
+.hostwpio-fm-integrity-corelink-btn {
+        border-color: var( --hostwpio-fm-brand ) !important;
+        color: var( --hostwpio-fm-brand ) !important;
+        font-weight: 600;
+        text-decoration: none;
+}
+
+.hostwpio-fm-integrity-corelink-btn:hover {
+        background: var( --hostwpio-fm-brand ) !important;
+        color: #fff !important;
+}
+
+/* ===== Key ===== */
+.hostwpio-fm-key-row {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+}
+
+.hostwpio-fm-key-row textarea {
+        flex: 1;
+        font-family: Consolas, Monaco, monospace;
+        font-size: 12px;
+        word-break: break-all;
+        border-radius: 6px;
+}
+
+.hostwpio-fm-key-row textarea.hostwpio-fm-key-pending {
+        filter: blur(3px);
+        user-select: none;
+        background: #f6f7f7;
+}
+
+/* ===== 🏆 Trophy banner ===== */
+.hostwpio-fm-trophy {
+        background: linear-gradient(135deg, #e6f7eb, #d3f1dd);
+        border: 1px solid #7fd496;
+        border-radius: 8px;
+        padding: 14px 18px;
+        margin: 0 0 16px;
+        font-size: 15px;
+        font-weight: 600;
+        color: #135e2c;
+        animation: hostwpio-fm-trophy-pop 0.5s ease;
+}
+
+.hostwpio-fm-trophy-main {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+}
+
+.hostwpio-fm-trophy-icon {
+        font-size: 26px;
+        line-height: 1;
+}
+
+@keyframes hostwpio-fm-trophy-pop {
+        0%   { transform: scale(0.92); opacity: 0; }
+        60%  { transform: scale(1.03); }
+        100% { transform: scale(1); opacity: 1; }
+}
+
+/* ===== Live activity heartbeat ===== */
+.hostwpio-fm-activity {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: #50575e;
+        margin: 0 0 8px;
+}
+
+.hostwpio-fm-activity-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #2fb344;
+        animation: hostwpio-fm-pulse 1.4s ease-in-out infinite;
+}
+
+.hostwpio-fm-activity-dot.hostwpio-fm-activity-stale {
+        background: #d98500;
+        animation: none;
+}
+
+/* ===== Misc ===== */
+/* "Advanced: exclusions" — a real-site report flagged this as too
+   easy to miss (a plain text summary line looked like an
+   afterthought, and users skipped straight past it to the button
+   below). Given its own bordered/tinted box, same visual weight as
+   the other callout boxes on the page, so it reads as "worth
+   opening", not as hidden fine print. The hint text stays a plain
+   description color (not the brand purple) so eyes go to the bold
+   summary label first. */
+.hostwpio-fm-advanced {
+        margin: 14px 0;
+        border: 1px solid #dcdcde;
+        border-radius: 6px;
+        background: #f6f7f7;
+        padding: 2px 14px;
+}
+
+.hostwpio-fm-advanced summary,
+.hostwpio-fm-log-details summary {
+        cursor: pointer;
+        color: var( --hostwpio-fm-brand );
+        font-weight: 600;
+        font-size: 13px;
+}
+
+.hostwpio-fm-advanced summary {
+        padding: 10px 0;
+}
+
+.hostwpio-fm-advanced summary .dashicons {
+        vertical-align: text-bottom;
+}
+
+.hostwpio-fm-advanced-hint {
+        color: #50575e;
+        font-weight: 400;
+}
+
+.hostwpio-fm-advanced[open] {
+        padding-bottom: 14px;
+}
+
+/* Root/wp-content folder browser: what's actually in the real
+   WordPress install, expandable one level at a time, with a checkbox
+   that's just a faster way to write into the SAME exclusions textarea
+   below it (never a second exclude mechanism). */
+.hostwpio-fm-root-items {
+        margin: 6px 0 14px;
+        border: 1px solid #dcdcde;
+        border-radius: 4px;
+        max-height: 320px;
+        overflow-y: auto;
+}
+
+.hostwpio-fm-root-items-loading {
+        margin: 10px !important;
+}
+
+.hostwpio-fm-root-node {
+        display: flex;
+        flex-direction: column;
+}
+
+.hostwpio-fm-root-item {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 5px 10px 5px 0;
+        border-bottom: 1px solid #f0f0f1;
+        font-size: 12.5px;
+}
+
+.hostwpio-fm-root-item:hover {
+        background: #f6f7f7;
+}
+
+.hostwpio-fm-root-item-blocked {
+        color: #8c8f94;
+}
+
+.hostwpio-fm-root-item-blocked:hover {
+        background: none;
+}
+
+.hostwpio-fm-root-toggle {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        font-size: 16px;
+        color: #787c82;
+        cursor: pointer;
+}
+
+.hostwpio-fm-root-item-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1;
+        min-width: 0;
+        cursor: pointer;
+}
+
+.hostwpio-fm-root-item-blocked .hostwpio-fm-root-item-label {
+        cursor: default;
+}
+
+.hostwpio-fm-root-item .dashicons {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #a7aaad;
+        flex-shrink: 0;
+}
+
+.hostwpio-fm-root-item-name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+}
+
+.hostwpio-fm-root-item-size {
+        color: #787c82;
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+}
+
+.hostwpio-fm-root-children {
+        border-left: 1px dotted #dcdcde;
+        margin-left: 18px;
+}
+
+.hostwpio-fm-log-details {
+        margin-top: 14px;
+}
+
+.hostwpio-fm-log-details pre {
+        background: #1d2327;
+        color: #9ec2e6;
+        padding: 12px 14px;
+        border-radius: 6px;
+        font-size: 11px;
+        line-height: 1.6;
+        max-height: 480px;
+        overflow: auto;
+        white-space: pre-wrap;
+        margin: 8px 0 0;
+}
+
+.hostwpio-fm-actions {
+        margin: 14px 0 0;
+}
+
+.hostwpio-fm-actions .button + .button {
+        margin-left: 8px;
+}
+
+/* "Site looks good" / Rollback are the two decisions that actually
+   matter once a migration finishes — everything else on this row is a
+   secondary/escape-hatch action. Made visually distinct so they don't
+   get lost among a row of identical gray buttons. */
+.hostwpio-fm-btn-highlight-ok {
+        background: #1a7a3b !important;
+        border-color: #14602e !important;
+        color: #fff !important;
+        font-weight: 600;
+}
+
+.hostwpio-fm-btn-highlight-ok:hover {
+        background: #14602e !important;
+}
+
+.hostwpio-fm-btn-highlight-warn {
+        border-color: #b45f06 !important;
+        color: #8a5a00 !important;
+        font-weight: 600;
+}
+
+.hostwpio-fm-btn-highlight-warn:hover {
+        background: #fdf0e0 !important;
+        color: #6b4500 !important;
+}
+
+/* "Start over" only ever shows once a job has actually finished (done/
+   failed/rolled-back) — worth noticing at that point, same reasoning
+   as the two above. Uses the brand accent (see .hostwpio-fm-wrap) so
+   every secondary-but-important action across the plugin reads as one
+   consistent color instead of a grab-bag of blues/grays. */
+.hostwpio-fm-btn-highlight-neutral {
+        background: var( --hostwpio-fm-brand ) !important;
+        border-color: var( --hostwpio-fm-brand-border ) !important;
+        color: #fff !important;
+        font-weight: 600;
+}
+
+.hostwpio-fm-btn-highlight-neutral:hover {
+        background: var( --hostwpio-fm-brand-hover ) !important;
+}
+
+/* ===== Diagnosis Panel (needs_attention phase) ===== */
+.hostwpio-fm-diagnosis {
+        background: #fff;
+        border: 1px solid #d63638;
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 16px 0;
+        box-shadow: 0 2px 8px rgba(214, 54, 56, 0.15);
+}
+
+.hostwpio-fm-diagnosis-header {
+        background: linear-gradient(135deg, #d63638 0%, #b32426 100%);
+        color: #fff;
+        padding: 20px 24px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+}
+
+.hostwpio-fm-diagnosis-header .dashicons {
+        font-size: 28px;
+        width: 28px;
+        height: 28px;
+}
+
+.hostwpio-fm-diagnosis-header h3 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+}
+
+.hostwpio-fm-diagnosis-body {
+        padding: 20px 24px;
+}
+
+.hostwpio-fm-diagnosis-intro {
+        color: #1d2327;
+        font-size: 14px;
+        line-height: 1.6;
+        margin-bottom: 20px;
+}
+
+.hostwpio-fm-diagnosis-cause {
+        background: #fcf9e8;
+        border-left: 4px solid #f0b849;
+        padding: 12px 16px;
+        margin-bottom: 20px;
+        border-radius: 0 4px 4px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+}
+
+.hostwpio-fm-diagnosis-cause strong {
+        font-size: 13px;
+        text-transform: uppercase;
+        color: #646970;
+        letter-spacing: 0.5px;
+}
+
+.hostwpio-fm-diagnosis-cause span {
+        font-size: 15px;
+        font-weight: 600;
+        color: #8a5a00;
+}
+
+.hostwpio-fm-diagnosis-php {
+        margin-bottom: 20px;
+}
+
+.hostwpio-fm-diagnosis-table {
+        width: 100%;
+        border-collapse: collapse;
+        background: #f6f7f7;
+        border-radius: 4px;
+        overflow: hidden;
+}
+
+.hostwpio-fm-diagnosis-table td {
+        padding: 10px 14px;
+        font-size: 13px;
+        border-bottom: 1px solid #eee;
+}
+
+.hostwpio-fm-diagnosis-table td:last-child {
+        font-weight: 600;
+        text-align: right;
+        color: #d63638;
+}
+
+.hostwpio-fm-diagnosis-body h4 {
+        font-size: 14px;
+        margin: 0 0 12px 0;
+        color: #1d2327;
+}
+
+.hostwpio-fm-diagnosis-steps {
+        margin: 0 0 20px 0;
+        padding-left: 20px;
+        list-style-type: decimal;
+}
+
+.hostwpio-fm-diagnosis-steps li {
+        padding: 8px 0;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #1d2327;
+        border-bottom: 1px solid #f0f0f1;
+}
+
+.hostwpio-fm-diagnosis-steps li:last-child {
+        border-bottom: none;
+}
+
+.hostwpio-fm-diagnosis-actions {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 16px;
+}
+
+.hostwpio-fm-diagnosis-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 13px;
+        color: #646970;
+        background: #f6f7f7;
+        padding: 12px 16px;
+        border-radius: 4px;
+        margin: 0;
+}
+
+.hostwpio-fm-diagnosis-note .dashicons {
+        color: #2271b1;
+        flex-shrink: 0;
+        margin-top: 2px;
+}

@@ -1,0 +1,207 @@
+<?php
+/**
+ * WP-CLI commands: wp hostwpio-fm backup|migrate|status|tick|confirm|rollback|abort.
+ *
+ * @package FastMigrationServerToServer
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+        exit;
+}
+
+/**
+ * FastMigrate CLI.
+ */
+class HostWPIO_FM_CLI {
+
+        /**
+         * Create a backup + migration key on this (source) site and run it to completion.
+         *
+         * Migrates the entire WordPress installation by default — database,
+         * plugins, themes, uploads, and every other file/folder at the site
+         * root — except wp-config.php, WordPress core files, .git, and
+         * vendor/node_modules, which are never migrated.
+         *
+         * ## OPTIONS
+         *
+         * [--exclude=<paths>]
+         * : Comma-separated paths to exclude, relative to the WordPress
+         *   installation folder. Matches both wp-content paths (e.g.
+         *   uploads/videos) and site-root paths (e.g. a custom folder you
+         *   keep next to wp-content).
+         *
+         * ## EXAMPLES
+         *     wp hostwpio-fm backup
+         *     wp hostwpio-fm backup --exclude=uploads/videos,uploads/backups
+         *
+         * @param array $args       Args.
+         * @param array $assoc_args Assoc args.
+         */
+        public function backup( $args, $assoc_args ) {
+                $exclusions = array();
+                if ( ! empty( $assoc_args['exclude'] ) ) {
+                        $exclusions = array_map( 'trim', explode( ',', $assoc_args['exclude'] ) );
+                }
+                $result = HostWPIO_FM_Backup_Job::create(
+                        array(
+                                'exclusions' => $exclusions,
+                        )
+                );
+                if ( is_wp_error( $result ) ) {
+                        WP_CLI::error( $result->get_error_message() );
+                }
+                WP_CLI::log( 'Job: ' . $result['job_id'] );
+                // The key does not exist yet at this point — HostWPIO_FM_Backup_Job::create()
+                // only returns job_id. The key is generated once the backup reaches the
+                // 'ready' phase (all parts zipped + hashed), so it must be read back from
+                // the finished job's state AFTER driving the ticks to completion below.
+                $this->drive( 'ready' );
+
+                $job = HostWPIO_FM_State::get_active_job();
+                $key = null;
+                if ( $job && 'source' === $job['role'] ) {
+                        $state = HostWPIO_FM_State::read( $job['dir'] );
+                        if ( $state && ! empty( $state['key'] ) ) {
+                                $key = $state['key'];
+                        }
+                }
+
+                if ( $key ) {
+                        WP_CLI::log( 'Key: ' . $key );
+                        WP_CLI::success( 'Backup ready. Paste the key on the destination site (or run: wp hostwpio-fm migrate <key> there).' );
+                } else {
+                        WP_CLI::error( 'Backup did not reach the ready phase — no key was generated. Check the Activity Log for errors.' );
+                }
+        }
+
+        /**
+         * Migrate a source site onto this (destination) site.
+         *
+         * ## OPTIONS
+         *
+         * <key>
+         * : The migration key from the source site.
+         *
+         * [--insecure]
+         * : Allow invalid SSL certificates on the source.
+         *
+         * [--skip-reachability-check]
+         * : Skip the pre-flight reachability probe (which can produce a false
+         *   positive on a single test request) and go straight to the real
+         *   handshake. Does not skip any other safety check.
+         *
+         * [--yes]
+         * : Skip the destructive-operation confirmation.
+         *
+         * @param array $args       Args.
+         * @param array $assoc_args Assoc args.
+         */
+        public function migrate( $args, $assoc_args ) {
+                WP_CLI::confirm( 'This REPLACES everything on this site with the source site. Continue?', $assoc_args );
+
+                $result = HostWPIO_FM_Migrate_Job::create( $args[0], ! empty( $assoc_args['insecure'] ), ! empty( $assoc_args['skip-reachability-check'] ) );
+                if ( is_wp_error( $result ) ) {
+                        WP_CLI::error( $result->get_error_message() );
+                }
+                $this->drive( 'awaiting_confirm' );
+                WP_CLI::success( 'Migration complete. Verify the site, then run: wp hostwpio-fm confirm  (keeps rollback data until you do).' );
+        }
+
+        /**
+         * Show current job status.
+         */
+        public function status() {
+                $job = HostWPIO_FM_State::get_active_job();
+                if ( ! $job ) {
+                        WP_CLI::log( 'No active job.' );
+                        return;
+                }
+                $state = HostWPIO_FM_State::read( $job['dir'] );
+                WP_CLI::log( 'Role:  ' . $job['role'] );
+                WP_CLI::log( 'Job:   ' . $state['job_id'] );
+                WP_CLI::log( 'Phase: ' . $state['phase'] );
+                WP_CLI::log( 'Info:  ' . $state['progress']['label'] );
+                if ( $state['errors'] ) {
+                        WP_CLI::warning( implode( "\n", $state['errors'] ) );
+                }
+        }
+
+        /**
+         * Run ticks until the job reaches a terminal/waiting phase.
+         */
+        public function tick() {
+                $this->drive( null );
+        }
+
+        /**
+         * Confirm the migration result and purge rollback data.
+         */
+        public function confirm() {
+                $result = HostWPIO_FM_Migrate_Job::admin_action( 'confirm' );
+                if ( is_wp_error( $result ) ) {
+                        WP_CLI::error( $result->get_error_message() );
+                }
+                $this->drive( 'done' );
+                WP_CLI::success( 'Rollback data removed. Migration finalized.' );
+        }
+
+        /**
+         * Roll back to the pre-migration site.
+         */
+        public function rollback() {
+                $result = HostWPIO_FM_Migrate_Job::admin_action( 'rollback' );
+                if ( is_wp_error( $result ) ) {
+                        WP_CLI::error( $result->get_error_message() );
+                }
+                $this->drive( 'rollback_done' );
+                WP_CLI::success( 'Rolled back.' );
+        }
+
+        /**
+         * Abort the current destination job (pre-swap only).
+         */
+        public function abort() {
+                $result = HostWPIO_FM_Migrate_Job::admin_action( 'abort' );
+                if ( is_wp_error( $result ) ) {
+                        WP_CLI::error( $result->get_error_message() );
+                }
+                $this->drive( 'failed' );
+                WP_CLI::success( 'Aborted. Site untouched.' );
+        }
+
+        /**
+         * Drive the tick loop synchronously.
+         *
+         * @param string|null $until Stop when this phase is reached (besides terminals).
+         */
+        private function drive( $until ) {
+                // Single source of truth (see HostWPIO_FM_Job_Runner::parked_phases()
+                // for why 'needs_attention' must be included here too — a migration
+                // that finishes but fails its post-swap health check parks there,
+                // and a stale terminal list would spin this loop forever waiting
+                // for a phase transition that will never come without admin action).
+                $terminals = HostWPIO_FM_Job_Runner::parked_phases();
+                $spinner   = 0;
+                while ( true ) {
+                        $state = HostWPIO_FM_Job_Runner::run_tick();
+                        if ( ! $state ) {
+                                break;
+                        }
+                        if ( 0 === ( $spinner++ % 5 ) ) {
+                                WP_CLI::log( '[' . $state['phase'] . '] ' . $state['progress']['label'] );
+                        }
+                        if ( in_array( $state['phase'], $terminals, true ) || ( $until && $state['phase'] === $until ) ) {
+                                if ( 'failed' === $state['phase'] && $state['errors'] ) {
+                                        WP_CLI::error( implode( ' | ', array_slice( $state['errors'], -3 ) ), false );
+                                }
+                                break;
+                        }
+                        if ( 'waiting_source' === $state['phase'] ) {
+                                WP_CLI::log( 'Waiting for source backup… ' . $state['progress']['label'] );
+                                sleep( 5 );
+                        }
+                }
+        }
+}
+
+WP_CLI::add_command( 'hostwpio-fm', 'HostWPIO_FM_CLI' );
