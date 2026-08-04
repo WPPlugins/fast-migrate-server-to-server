@@ -143,6 +143,7 @@ class HostWPIO_FM_Admin {
                                         'activityNow'       => __( 'Working — last activity just now', 'fast-migrate-server-to-server' ),
                                         /* translators: %s: time duration */
                                         'activityAgo'       => __( 'Working — last activity %s ago', 'fast-migrate-server-to-server' ),
+                                        'stallWarning'      => __( 'Server is busy — retrying…', 'fast-migrate-server-to-server' ),
                                         /* translators: %s: time duration */
                                         /* translators: %1$s: site size, %2$s: free disk space */
                                         'diskOk'            => __( 'your site is about %1$s and this server has %2$s free — plenty of room to prepare the migration. Archives are removed automatically after a successful migration.', 'fast-migrate-server-to-server' ),
@@ -398,17 +399,16 @@ class HostWPIO_FM_Admin {
                         wp_send_json_success( array( 'job' => null ) );
                 }
 
-                // Drive the job from the admin tab when the background loop stalls
-                // (hosts that block loopback and run system-cron at long intervals).
+                // Drive the job from the admin tab on every poll when the
+                // background loop stalls (hosts that block loopback and run
+                // system-cron at long intervals). The browser tab is the
+                // most reliable tick-driver available — if it's open and
+                // polling, the server MUST respond with progress, not sit
+                // idle until the user manually refreshes. No gate: every
+                // poll drives a tick if the job is active.
                 $active_phases = ! in_array( $state['phase'], HostWPIO_FM_Job_Runner::parked_phases(), true );
-                // Use a 3s gate (matching the JS poll interval) during pull
-                // phases so the destination retries status requests quickly when
-                // the source is busy. The default 8s gate causes a 2+ minute delay
-                // during pull phase because each failed status request blocks for
-                // 10s, and the 8s gate means 4 out of 5 polls do nothing.
-                $tick_gate = in_array( $state['phase'], array( 'pull', 'waiting_source' ), true ) ? 3 : 8;
-                if ( $active_phases && ( time() - (int) $state['last_tick'] ) > $tick_gate ) {
-                        HostWPIO_FM_Helpers::set_tick_budget( 10 );
+                if ( $active_phases ) {
+                        HostWPIO_FM_Helpers::set_tick_budget( 8 );
                         $fresh = HostWPIO_FM_Job_Runner::run_tick();
                         if ( is_array( $fresh ) ) {
                                 $state = $fresh;

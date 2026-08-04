@@ -3,7 +3,7 @@
  * Plugin Name:       FastMigrate – Direct Server-to-Server Site Transfer
  * Plugin URI:        https://hostwp.io/fast-migrate-wordpress-server-to-server/
  * Description:       Move a WordPress site in minutes, not hours. Generate a key on the source, paste it on the destination, and your whole site transfers server-to-server — no zip files, no FTP, no manual downloads or uploads.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            HostWP.io
@@ -42,15 +42,11 @@ define( 'HOSTWPIO_FM_ADMIN_SLUG', 'fast-migrate-server-to-server' );
 
 define( 'HOSTWPIO_FM_KEY_TTL', 24 * HOUR_IN_SECONDS );
 define( 'HOSTWPIO_FM_TICK_BUDGET', 12 );          // seconds of work per tick.
-define( 'HOSTWPIO_FM_LOCK_TTL', 120 );            // seconds before a lock is stale.
-// Watchdog re-kick threshold. Lowered from 60s: HostWPIO_FM_Job_Runner::kick()
-// now fires two independent loopback attempts PLUS schedules a single-shot
-// WP-Cron fallback on every tick (see that method's docblock for why one
-// razor-thin-timeout loopback attempt alone was leaving multi-minute gaps on
-// hosts where the loopback request gets dropped by a WAF/proxy layer). With
-// that redundancy in place, a job can be declared genuinely stalled — not
-// just "the last kick hasn't landed yet" — much sooner.
-define( 'HOSTWPIO_FM_STALE_TICK', 20 );
+define( 'HOSTWPIO_FM_LOCK_TTL', 15 );             // seconds before a lock is stale.
+// Watchdog re-kick threshold. Aggressive: loopback kicks now carry realistic
+// timeouts (1s / 3s) plus a 3s cron fallback, so a stalled tick is declared
+// much sooner without risking duplicate re-kicks on healthy hosts.
+define( 'HOSTWPIO_FM_STALE_TICK', 5 );
 define( 'HOSTWPIO_FM_DEFAULT_PART_BYTES', 100 * 1024 * 1024 ); // 100 MB zip parts (was 200 — smaller = more parallel transfers, faster migration).
 define( 'HOSTWPIO_FM_PART_BYTES_MIN', 50 * 1024 * 1024 );        // 50 MB floor — below this, part management overhead outweighs parallelism gains.
 define( 'HOSTWPIO_FM_PART_BYTES_MAX', 200 * 1024 * 1024 );       // 200 MB ceiling — above this, large files serialize transfer.

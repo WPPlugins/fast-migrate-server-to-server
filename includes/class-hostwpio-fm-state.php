@@ -51,7 +51,7 @@ class HostWPIO_FM_State {
         public static function write( $job_dir, array $state ) {
                 $state['last_tick'] = time();
                 $path               = trailingslashit( $job_dir ) . 'state.json';
-                return HostWPIO_FM_Helpers::atomic_write( $path, wp_json_encode( $state ) );
+                return HostWPIO_FM_Helpers::atomic_write_with_retry( $path, wp_json_encode( $state ) );
         }
 
         /**

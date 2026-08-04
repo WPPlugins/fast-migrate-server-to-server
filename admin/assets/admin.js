@@ -276,6 +276,7 @@
         } );
 
         /* Polling */
+        var pollInFlight = false;
         function startPolling() {
                 if ( pollTimer ) {
                         return;
@@ -305,10 +306,12 @@
         }
 
         function poll() {
-                if ( redirected ) {
-                        return; /* Probe loop owns the page now. */
+                if ( redirected || pollInFlight ) {
+                        return; /* Probe loop owns the page now, or previous poll still in flight. */
                 }
+                pollInFlight = true;
                 post( 'hostwpio_fm_admin_status', {} ).then( function ( res ) {
+                        pollInFlight = false;
                         if ( ! res.success || ! res.data || ! res.data.job ) {
                                 /* After the DB swap this tab's session is dead: polls fail
                                    auth. If a destination job was running, that failure IS the
@@ -324,6 +327,7 @@
                         lastRole = res.data.job.role || lastRole;
                         render( res.data.job );
                 } ).catch( function () {
+                        pollInFlight = false;
                         if ( 'dest' === lastRole && ++authFails >= 2 ) {
                                 pendingLogin = pendingLogin || HOSTWPIO_FM.loginUrl;
                                 goToNewSite();
@@ -463,6 +467,14 @@
 
                 $( 'hostwpio-fm-progress-label' ).textContent = job.progress.label || job.phase;
 
+                var terminal = [ 'done', 'failed', 'rollback_done', 'ready', 'awaiting_confirm', 'needs_attention' ].indexOf( job.phase ) > -1;
+                if ( ! terminal && 'number' === typeof job.last_activity && job.last_activity > 20 ) {
+                        $( 'hostwpio-fm-progress-label' ).textContent = HOSTWPIO_FM.i18n.stallWarning;
+                        bar.classList.add( 'hostwpio-fm-stalled' );
+                } else {
+                        bar.classList.remove( 'hostwpio-fm-stalled' );
+                }
+
                 /* 🏆 Trophy banner — the winning moment. */
                 var trophyBox = $( 'hostwpio-fm-trophy' );
                 if ( job.trophy && [ 'ready', 'finalize', 'awaiting_confirm', 'needs_attention', 'purge', 'done' ].indexOf( job.phase ) > -1 ) {
@@ -477,7 +489,6 @@
                 }
 
                 /* Live heartbeat */
-                var terminal = [ 'done', 'failed', 'rollback_done', 'ready', 'awaiting_confirm', 'needs_attention' ].indexOf( job.phase ) > -1;
                 if ( ! terminal && 'number' === typeof job.last_activity ) {
                         lastActivityBase = job.last_activity;
                         lastActivityAt = Date.now();
@@ -777,6 +788,15 @@
                         return exclusionLines().indexOf( excludePath ) > -1;
                 }
 
+                function isExcludedByAncestor( excludePath ) {
+                        return exclusionLines().some( function ( line ) {
+                                if ( ! line ) {
+                                        return false;
+                                }
+                                return line === excludePath || 0 === ( excludePath + '/' ).indexOf( line + '/' );
+                        } );
+                }
+
                 function setExcluded( excludePath, excluded ) {
                         var lines = exclusionLines();
                         var idx = lines.indexOf( excludePath );
@@ -830,13 +850,33 @@
 
                         var cb = document.createElement( 'input' );
                         cb.type = 'checkbox';
-                        if ( uneditable ) {
+                        cb.setAttribute( 'data-exclude-path', item.exclude_path );
+                        if ( item.noise ) {
+                                cb.setAttribute( 'data-noise', '1' );
+                        }
+                        if ( uneditable || item.noise ) {
                                 cb.checked = false;
                                 cb.disabled = true;
                         } else {
-                                cb.checked = ! isExcludedByPath( item.exclude_path );
+                                cb.checked = ! isExcludedByPath( item.exclude_path ) && ! isExcludedByAncestor( item.exclude_path );
                                 cb.addEventListener( 'change', function () {
                                         setExcluded( item.exclude_path, ! cb.checked );
+                                        if ( item.expandable ) {
+                                                var childList = wrap.querySelector( '.hostwpio-fm-root-children' );
+                                                if ( childList ) {
+                                                        childList.querySelectorAll( 'input[type="checkbox"]' ).forEach( function ( childCb ) {
+                                                                if ( childCb.getAttribute( 'data-noise' ) === '1' ) {
+                                                                        childCb.checked = false;
+                                                                        childCb.disabled = true;
+                                                                } else if ( ! cb.checked ) {
+                                                                        childCb.checked = false;
+                                                                } else {
+                                                                        var childPath = childCb.getAttribute( 'data-exclude-path' );
+                                                                        childCb.checked = ! isExcludedByPath( childPath );
+                                                                }
+                                                        } );
+                                                }
+                                        }
                                 } );
                                 checkboxByExcludePath[ item.exclude_path ] = cb;
                         }

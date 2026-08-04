@@ -399,7 +399,7 @@ class HostWPIO_FM_Backup_Job {
                                 );
                         }
                         self::write_live_manifest( $job_dir, $state, false );
-                        HostWPIO_FM_Logger::log( $job_dir, 'info', 'Database export sealed early — it will be the very first archive the destination downloads once the key is pasted, letting DB import start while files are still compressing.' );
+                        HostWPIO_FM_Logger::log( $job_dir, 'info', 'Database export sealed early.' );
                         HostWPIO_FM_Logger::log( $job_dir, 'info', 'Database dump complete.' );
                         $state['phase'] = 'zip';
                 }
@@ -504,7 +504,7 @@ class HostWPIO_FM_Backup_Job {
                                 }
                                 $state['timings']['dump'] = time() - $native['started'];
                                 self::write_live_manifest( $job_dir, $state, false );
-                                HostWPIO_FM_Logger::log( $job_dir, 'info', 'Database export complete (native, ' . $state['timings']['dump'] . 's) and sealed early — it will be the very first archive the destination downloads once the key is pasted, letting DB import start while files are still compressing.' );
+                                HostWPIO_FM_Logger::log( $job_dir, 'info', 'Database export complete (native, ' . $state['timings']['dump'] . 's) and sealed early.' );
                                 $state['phase'] = 'zip';
                         }
                 }

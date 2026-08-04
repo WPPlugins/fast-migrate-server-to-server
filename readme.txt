@@ -4,7 +4,7 @@ Tags: migration, migrate, clone, backup, wordpress migration
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,7 +29,7 @@ It connects your two WordPress sites directly, server-to-server, so your data mo
 
 At [HostWP.io](https://hostwp.io/), moving WordPress sites is daily work. We needed something that worked reliably on shared and restricted managed hosting providers, without depending on SSH, large zip downloads, or a fast local internet connection.
 
-FastMigrate is what we built for ourselves — now free for everyone.
+FastMigrate is what we built for ourselves — **now free for everyone. Works between any two hosts, not just ours.**
 
 == How it works ==
 
@@ -92,6 +92,17 @@ Sites larger than ~5 GB may take longer but will still complete reliably. The pl
 
 Yes - all transfers are HMAC-signed with expiring keys. Archives are never publicly accessible.
 
+= Does this work with WordPress Multisite? =
+
+No - Multisite is not supported in this version. FastMigrate works with single-site installations only.
+
+= Can I migrate from a localhost site to a live host? =
+
+Yes - but only in one direction. The destination server must be able to REACH the source server directly.
+
+- Migrating FROM a live host TO localhost works fine (the localhost destination can connect to the public source).
+- Migrating FROM localhost TO a live host requires making the localhost temporarily reachable (e.g. via ngrok or LocalWP Live Link) so the live destination server can connect to it and pull the backup.
+
 == Privacy ==
 
 FastMigrate does not collect, store, or transmit any personal data to external services.
@@ -104,7 +115,25 @@ FastMigrate does not collect, store, or transmit any personal data to external s
 
 For full details, see the plugin source code - it's 100% open source (GPLv2+).
 
-== Changelog ==
+= 1.0.1 (Aug 04, 2026) =
 
-= 1.0.0 =
+Fixed:
+* .htaccess is now correctly excluded by default in the scope panel messaging.
+* Secret-shaped wp-config constants now display as (hidden for security) instead of bare truncated names.
+* User-Agent string corrected from DirectMigrate to FastMigrate.
+* State file writes now retry with backoff, preventing silent cursor resets.
+
+Improved:
+* Reduced idle time during migration from minutes to seconds.
+* Loopback ticks now use a dedicated REST API endpoint to bypass host-level throttling.
+* Accelerated watchdog recovery: stale tick threshold now 5s, cron interval 10s.
+* Trophy banner now reports total wall-clock time including any intermediate delays.
+
+Added:
+* Stall detection with a pulsing "retrying" indicator in the admin UI.
+* Advanced exclusions: unchecking a parent folder now cascades to its visible children.
+* FAQs for Multisite support and localhost migration.
+* WP-CLI output is now translatable via the plugin's text domain.
+
+= 1.0.0 (Jul 30, 2026) =
 * Initial release.

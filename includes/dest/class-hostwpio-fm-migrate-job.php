@@ -151,7 +151,7 @@ class HostWPIO_FM_Migrate_Job
                                         'timeout' => 12,
                                         'sslverify' => !$insecure,
                                         'redirection' => 0,
-                                        'user-agent' => 'DirectMigrate/' . HOSTWPIO_FM_VERSION . ' (reachability check)',
+                                        'user-agent' => 'FastMigrate/' . HOSTWPIO_FM_VERSION . ' (reachability check)',
                                 )
                         );
                         if (is_wp_error($response)) {
@@ -1497,8 +1497,9 @@ class HostWPIO_FM_Migrate_Job
                                         $state['progress']['label'] = substr($err, 6);
                                         if (empty($state['last_heartbeat']) || (time() - (int) $state['last_heartbeat']) >= 10) {
                                                 HostWPIO_FM_Logger::log($job_dir, 'info', substr($err, 6));
-                                                $state['last_heartbeat'] = time();
-                                        }
+                        $state['last_heartbeat'] = time();
+                        HostWPIO_FM_State::touch_current_lock();
+                }
                                         return $state;
                                 }
                                 $state['errors'][] = $err;
@@ -1612,11 +1613,11 @@ class HostWPIO_FM_Migrate_Job
                         // Anything NOT auto-applied — surfaced for a manual glance,
                         // never guessed at. Secret-shaped values are never shown.
                         $review = array();
-                        foreach ($constants as $c) {
-                                if (isset($c['category']) && 'review' === $c['category']) {
-                                        $review[] = $c['name'] . (empty($c['secret']) ? ' = ' . $c['display'] : '');
+                                foreach ($constants as $c) {
+                                        if (isset($c['category']) && 'review' === $c['category']) {
+                                                $review[] = $c['name'] . ' = ' . (empty($c['secret']) ? $c['display'] : '(hidden for security)');
+                                        }
                                 }
-                        }
                         if (!empty($review)) {
                                 $state['warnings'][] = sprintf(
                                         /* translators: %s: comma-separated constant names/values */
@@ -1714,11 +1715,11 @@ class HostWPIO_FM_Migrate_Job
                 // Report + trophy stats — generated HERE (in tick_swap) so they're
                 // ready before the login redirect, and the user sees the final
                 // "Migration complete" screen immediately after logging in.
-                // Duration uses work_started (when pull began) rather than job started
-                // (when key was pasted), giving honest "migrated in Xs" that excludes
-                // idle handshake/waiting time.
+                // Duration uses job start time (when key was pasted) so the
+                // trophy always reflects the real wall-clock time the user
+                // experienced, including any stalls.
                 $phase_timings = isset($state['timings']) ? $state['timings'] : array();
-                $work_start = isset($state['work_started']) ? (int) $state['work_started'] : (int) $state['started'];
+                $work_start = (int) $state['started'];
                 $active_duration = max(time() - $work_start, 1);
                 $report = array(
                         'completed' => gmdate('c'),
@@ -2159,7 +2160,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 
                 // Report.
                 $phase_timings_fail = isset($state['timings']) ? $state['timings'] : array();
-                $work_start_fail = isset($state['work_started']) ? (int) $state['work_started'] : (int) $state['started'];
+                $work_start_fail = (int) $state['started'];
                 $active_duration_fail = max(time() - $work_start_fail, 1);
                 $report = array(
                         'completed' => gmdate('c'),

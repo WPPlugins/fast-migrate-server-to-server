@@ -665,6 +665,7 @@ class HostWPIO_FM_Puller {
                 }
 
                 $results = $remote->download_multi( $jobs, trailingslashit( $job_dir ) . 'live-bytes.json' );
+                HostWPIO_FM_State::touch_current_lock();
                 if ( is_wp_error( $results ) ) {
                         // Multi-stream unavailable — flag and let next tick go sequential.
                         add_filter( 'hostwpio_fm_parallel_streams', '__return_zero' );

@@ -407,6 +407,17 @@ ul.hostwpio-fm-env-list {
         100% { margin-left: 0; }
 }
 
+/* Stall state: pulsing bar when the server is between ticks and
+   waiting for the next loopback/cron kick to land. */
+.hostwpio-fm-progress-bar.hostwpio-fm-stalled {
+        animation: hostwpio-fm-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes hostwpio-fm-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.5; }
+}
+
 .hostwpio-fm-label {
         font-size: 13px;
         color: #3c434a;
@@ -724,6 +735,10 @@ ul.hostwpio-fm-env-list {
         filter: blur(3px);
         user-select: none;
         background: #f6f7f7;
+}
+
+.hostwpio-fm-key-tip {
+        margin-top: 12px !important;
 }
 
 /* ===== 🏆 Trophy banner ===== */

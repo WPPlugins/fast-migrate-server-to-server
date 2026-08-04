@@ -54,7 +54,7 @@ class HostWPIO_FM_Compat {
                 // and WordPress core files are never touched.
                 foreach ( (array) $archives as $archive ) {
                         if ( isset( $archive['component'] ) && 'root' === $archive['component'] ) {
-                                $warnings[] = __( 'This migration includes files at the source’s site root (e.g. robots.txt, or other custom root files). Any existing files on this server with the same names will be replaced — the previous ones are backed up and restored automatically if you roll back. wp-config.php, WordPress core files, .git, and vendor/node_modules folders are never touched.', 'fast-migrate-server-to-server' );
+                                $warnings[] = __( 'This migration includes files at the source’s site root (e.g. robots.txt, or other custom root files). Any existing files on this server with the same names will be replaced — the previous ones are backed up and restored automatically if you roll back. wp-config.php, WordPress core files, .git, and vendor/node_modules folders are never touched. Note: .htaccess is excluded by default to prevent lockouts — include it only if you need its rules copied.', 'fast-migrate-server-to-server' );
                                 break;
                         }
                 }

@@ -50,7 +50,8 @@ class HostWPIO_FM_CLI {
                 if ( is_wp_error( $result ) ) {
                         WP_CLI::error( $result->get_error_message() );
                 }
-                WP_CLI::log( 'Job: ' . $result['job_id'] );
+                /* translators: %s: job ID */
+                WP_CLI::log( __( 'Job: %s', 'fast-migrate-server-to-server' ), $result['job_id'] );
                 // The key does not exist yet at this point — HostWPIO_FM_Backup_Job::create()
                 // only returns job_id. The key is generated once the backup reaches the
                 // 'ready' phase (all parts zipped + hashed), so it must be read back from
@@ -67,10 +68,11 @@ class HostWPIO_FM_CLI {
                 }
 
                 if ( $key ) {
-                        WP_CLI::log( 'Key: ' . $key );
-                        WP_CLI::success( 'Backup ready. Paste the key on the destination site (or run: wp hostwpio-fm migrate <key> there).' );
+                        /* translators: %s: migration key */
+                        WP_CLI::log( __( 'Key: %s', 'fast-migrate-server-to-server' ), $key );
+                        WP_CLI::success( __( 'Backup ready. Paste the key on the destination site (or run: wp hostwpio-fm migrate <key> there).', 'fast-migrate-server-to-server' ) );
                 } else {
-                        WP_CLI::error( 'Backup did not reach the ready phase — no key was generated. Check the Activity Log for errors.' );
+                        WP_CLI::error( __( 'Backup did not reach the ready phase — no key was generated. Check the Activity Log for errors.', 'fast-migrate-server-to-server' ) );
                 }
         }
 
@@ -97,14 +99,14 @@ class HostWPIO_FM_CLI {
          * @param array $assoc_args Assoc args.
          */
         public function migrate( $args, $assoc_args ) {
-                WP_CLI::confirm( 'This REPLACES everything on this site with the source site. Continue?', $assoc_args );
+                WP_CLI::confirm( __( 'This REPLACES everything on this site with the source site. Continue?', 'fast-migrate-server-to-server' ), $assoc_args );
 
                 $result = HostWPIO_FM_Migrate_Job::create( $args[0], ! empty( $assoc_args['insecure'] ), ! empty( $assoc_args['skip-reachability-check'] ) );
                 if ( is_wp_error( $result ) ) {
                         WP_CLI::error( $result->get_error_message() );
                 }
                 $this->drive( 'awaiting_confirm' );
-                WP_CLI::success( 'Migration complete. Verify the site, then run: wp hostwpio-fm confirm  (keeps rollback data until you do).' );
+                WP_CLI::success( __( 'Migration complete. Verify the site, then run: wp hostwpio-fm confirm  (keeps rollback data until you do).', 'fast-migrate-server-to-server' ) );
         }
 
         /**
@@ -113,14 +115,18 @@ class HostWPIO_FM_CLI {
         public function status() {
                 $job = HostWPIO_FM_State::get_active_job();
                 if ( ! $job ) {
-                        WP_CLI::log( 'No active job.' );
+                        WP_CLI::log( __( 'No active job.', 'fast-migrate-server-to-server' ) );
                         return;
                 }
                 $state = HostWPIO_FM_State::read( $job['dir'] );
-                WP_CLI::log( 'Role:  ' . $job['role'] );
-                WP_CLI::log( 'Job:   ' . $state['job_id'] );
-                WP_CLI::log( 'Phase: ' . $state['phase'] );
-                WP_CLI::log( 'Info:  ' . $state['progress']['label'] );
+                /* translators: %s: job role (source/destination) */
+                WP_CLI::log( __( 'Role: %s', 'fast-migrate-server-to-server' ), $job['role'] );
+                /* translators: %s: job ID */
+                WP_CLI::log( __( 'Job: %s', 'fast-migrate-server-to-server' ), $state['job_id'] );
+                /* translators: %s: current phase name */
+                WP_CLI::log( __( 'Phase: %s', 'fast-migrate-server-to-server' ), $state['phase'] );
+                /* translators: %s: progress label text */
+                WP_CLI::log( __( 'Info: %s', 'fast-migrate-server-to-server' ), $state['progress']['label'] );
                 if ( $state['errors'] ) {
                         WP_CLI::warning( implode( "\n", $state['errors'] ) );
                 }
@@ -142,7 +148,7 @@ class HostWPIO_FM_CLI {
                         WP_CLI::error( $result->get_error_message() );
                 }
                 $this->drive( 'done' );
-                WP_CLI::success( 'Rollback data removed. Migration finalized.' );
+                WP_CLI::success( __( 'Rollback data removed. Migration finalized.', 'fast-migrate-server-to-server' ) );
         }
 
         /**
@@ -154,7 +160,7 @@ class HostWPIO_FM_CLI {
                         WP_CLI::error( $result->get_error_message() );
                 }
                 $this->drive( 'rollback_done' );
-                WP_CLI::success( 'Rolled back.' );
+                WP_CLI::success( __( 'Rolled back.', 'fast-migrate-server-to-server' ) );
         }
 
         /**
@@ -166,7 +172,7 @@ class HostWPIO_FM_CLI {
                         WP_CLI::error( $result->get_error_message() );
                 }
                 $this->drive( 'failed' );
-                WP_CLI::success( 'Aborted. Site untouched.' );
+                WP_CLI::success( __( 'Aborted. Site untouched.', 'fast-migrate-server-to-server' ) );
         }
 
         /**
@@ -188,7 +194,8 @@ class HostWPIO_FM_CLI {
                                 break;
                         }
                         if ( 0 === ( $spinner++ % 5 ) ) {
-                                WP_CLI::log( '[' . $state['phase'] . '] ' . $state['progress']['label'] );
+                                /* translators: %1$s: phase name, %2$s: progress label */
+                                WP_CLI::log( sprintf( __( '[%1$s] %2$s', 'fast-migrate-server-to-server' ), $state['phase'], $state['progress']['label'] ) );
                         }
                         if ( in_array( $state['phase'], $terminals, true ) || ( $until && $state['phase'] === $until ) ) {
                                 if ( 'failed' === $state['phase'] && $state['errors'] ) {
@@ -197,7 +204,8 @@ class HostWPIO_FM_CLI {
                                 break;
                         }
                         if ( 'waiting_source' === $state['phase'] ) {
-                                WP_CLI::log( 'Waiting for source backup… ' . $state['progress']['label'] );
+                                /* translators: %s: progress label text */
+                                WP_CLI::log( sprintf( __( 'Waiting for source backup… %s', 'fast-migrate-server-to-server' ), $state['progress']['label'] ) );
                                 sleep( 5 );
                         }
                 }

@@ -55,9 +55,10 @@ class HostWPIO_FM_Job_Runner {
                 add_action( 'wp_ajax_nopriv_' . self::TICK_ACTION, array( __CLASS__, 'ajax_tick' ) );
                 add_action( 'wp_ajax_hostwpio_fm_loopback_probe', array( __CLASS__, 'loopback_pong' ) );
                 add_action( 'wp_ajax_nopriv_hostwpio_fm_loopback_probe', array( __CLASS__, 'loopback_pong' ) );
+                add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
                 add_action( self::CRON_HOOK, array( __CLASS__, 'watchdog' ) );
                 add_action( self::CRON_HOOK . '_once', array( __CLASS__, 'watchdog' ) );
-                // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- 60s watchdog is required to drive resumable jobs on hosts without loopback.
+                // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- 10s watchdog for fast recovery when loopback stalls.
                 add_filter( 'cron_schedules', array( __CLASS__, 'register_schedule' ) );
 
                 add_action( 'init', array( __CLASS__, 'maybe_schedule_watchdog' ) );
@@ -70,7 +71,7 @@ class HostWPIO_FM_Job_Runner {
          */
         public static function maybe_schedule_watchdog() {
                 if ( ! wp_next_scheduled( self::CRON_HOOK ) ) {
-                        wp_schedule_event( time() + 30, 'hostwpio_fm_minutely', self::CRON_HOOK );
+                        wp_schedule_event( time() + 10, 'hostwpio_fm_minutely', self::CRON_HOOK );
                 }
         }
 
@@ -82,10 +83,29 @@ class HostWPIO_FM_Job_Runner {
          */
         public static function register_schedule( $schedules ) {
                 $schedules['hostwpio_fm_minutely'] = array(
-                        'interval' => 30,       // was 60 — faster fallback when loopback stalls
-                        'display'  => __( 'Every 30 seconds (FastMigrate watchdog)', 'fast-migrate-server-to-server' ),
+                        'interval' => 10,
+                        'display'  => __( 'Every 10 seconds (FastMigrate watchdog)', 'fast-migrate-server-to-server' ),
                 );
                 return $schedules;
+        }
+
+        /**
+         * Register REST API routes for tick/loopback. These bypass
+         * admin-ajax.php so they are not caught by mod_security/WAF rules
+         * that specifically target that endpoint (a common cause of
+         * multi-minute idle gaps on cPanel/LiteSpeed hosts).
+         */
+        public static function register_rest_routes() {
+                register_rest_route( 'fast-migrate/v1', '/tick', array(
+                        'methods'             => 'GET',
+                        'callback'            => array( __CLASS__, 'ajax_tick' ),
+                        'permission_callback' => '__return_true',
+                ) );
+                register_rest_route( 'fast-migrate/v1', '/loopback-pong', array(
+                        'methods'             => 'GET',
+                        'callback'            => array( __CLASS__, 'loopback_pong' ),
+                        'permission_callback' => '__return_true',
+                ) );
         }
 
         /**
@@ -236,6 +256,10 @@ class HostWPIO_FM_Job_Runner {
                 if ( ! $state || empty( $state['tick_token'] ) ) {
                         return;
                 }
+                $rest_url = add_query_arg(
+                        array( 't' => $state['tick_token'] ),
+                        rest_url( 'fast-migrate/v1/tick' )
+                );
                 $url = add_query_arg(
                         array(
                                 'action' => self::TICK_ACTION,
@@ -245,36 +269,38 @@ class HostWPIO_FM_Job_Runner {
                 );
 
                 // BELT AND SUSPENDERS: the loopback kick is "fire and forget"
-                // by design (blocking=>false with a razor-thin timeout, so it
+                // by design (blocking=>false with a realistic timeout, so it
                 // never slows down the tick that just finished) — but on real
                 // hosting, especially anything behind LiteSpeed's own proxy
-                // layer, mod_security, or a WAF/CDN edge, that near-zero
-                // timeout is frequently not enough time for the TCP/TLS
-                // handshake to even get the request queued before PHP gives
+                // layer, mod_security, or a WAF/CDN edge, even a 1s timeout
+                // can fail to complete the TCP/TLS handshake before PHP gives
                 // up on it. When that happens the request is silently
                 // dropped and NOTHING else picks up the job until either the
                 // browser tab's own poll happens to notice (never, if the tab
                 // is backgrounded/minimized — browsers throttle setInterval
                 // hard in that state) or the recurring WP-Cron watchdog fires
-                // AND its 60s staleness threshold has elapsed. Stacked
+                // AND its 10s staleness threshold has elapsed. Stacked
                 // together that is exactly where multi-minute "idle" gaps
                 // come from — not network speed.
                 //
-                // Two independent, cheap mitigations, both best-effort:
-                //   1. A SECOND loopback attempt with a slightly more patient
-                //      timeout (still non-blocking; still cannot slow this
+                // Three independent, cheap mitigations, all best-effort:
+                //   1. REST API loopback attempt (bypasses admin-ajax.php
+                //      throttling on hosts that specifically target that
+                //      endpoint).
+                //   2. A SECOND loopback attempt with a more patient timeout
+                //      (still non-blocking; still cannot slow this
                 //      tick down). Two independent attempts landing is far
                 //      less likely than one.
-                //   2. A single-shot WP-Cron fallback a few seconds out. If
+                //   3. A single-shot WP-Cron fallback a few seconds out. If
                 //      cron runs on this site (default WP behavior — fires
                 //      opportunistically on the next incoming request) this
                 //      guarantees the job gets re-driven soon even if BOTH
                 //      loopback attempts above are dropped, without waiting
-                //      for the slower recurring watchdog's 60s-stale check.
-                wp_remote_post(
-                        $url,
+                //      for the slower recurring watchdog's stale check.
+                wp_remote_get(
+                        $rest_url,
                         array(
-                                'timeout'   => 0.01,
+                                'timeout'   => 1.0,
                                 'blocking'  => false,
                                 'sslverify' => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
                         )
@@ -282,7 +308,15 @@ class HostWPIO_FM_Job_Runner {
                 wp_remote_post(
                         $url,
                         array(
-                                'timeout'   => 0.25,
+                                'timeout'   => 1.0,
+                                'blocking'  => false,
+                                'sslverify' => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+                        )
+                );
+                wp_remote_post(
+                        $url,
+                        array(
+                                'timeout'   => 3.0,
                                 'blocking'  => false,
                                 'sslverify' => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
                         )
@@ -298,13 +332,13 @@ class HostWPIO_FM_Job_Runner {
          */
         public static function kick_delayed() {
                 if ( ! wp_next_scheduled( self::CRON_HOOK . '_once' ) ) {
-                        // 8s: fast enough to close most of the gap left by a
+                        // 3s: fast enough to close most of the gap left by a
                         // dropped loopback kick (see kick()'s docblock),
                         // while still leaving room for the loopback attempts
                         // to land first on hosts where they work fine —
                         // avoids scheduling redundant cron work for the
                         // common case.
-                        wp_schedule_single_event( time() + 8, self::CRON_HOOK . '_once' );
+                        wp_schedule_single_event( time() + 3, self::CRON_HOOK . '_once' );
                 }
         }
 

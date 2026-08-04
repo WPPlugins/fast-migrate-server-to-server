@@ -181,6 +181,28 @@ class HostWPIO_FM_Helpers {
         }
 
         /**
+         * Write a state file with retries. State writes are the single point
+         * where a silent failure destroys the migration cursor — without
+         * this retry, a transient disk/permission error mid-tick resets the
+         * cursor to zero and the next tick re-downloads everything.
+         *
+         * @param string $path    Target path.
+         * @param string $content JSON content.
+         * @return bool
+         */
+        public static function atomic_write_with_retry( $path, $content ) {
+                $attempts = 3;
+                while ( $attempts-- > 0 ) {
+                        if ( self::atomic_write( $path, $content ) ) {
+                                return true;
+                        }
+                        clearstatcache( true, $path );
+                        usleep( 200000 ); // 200ms backoff.
+                }
+                return false;
+        }
+
+        /**
          * Mark the start of a tick (for the time budget).
          */
         public static function tick_start() {

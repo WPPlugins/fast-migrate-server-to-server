@@ -253,9 +253,13 @@ if ( ! defined( 'ABSPATH' ) ) {
                                                 <span class="dashicons dashicons-yes-alt"></span>
                                                 <?php esc_html_e( 'By default this migrates the', 'fast-migrate-server-to-server' ); ?>
                                                 <strong><?php esc_html_e( 'ENTIRE WordPress installation', 'fast-migrate-server-to-server' ); ?></strong>
-                                                <?php esc_html_e( '— database, plugins, themes, uploads, and every other file/folder at the site root (like .htaccess, robots.txt, or any custom files you keep there) — except', 'fast-migrate-server-to-server' ); ?>
+                                                <?php esc_html_e( '— database, plugins, themes, uploads, and every other file/folder at the site root (like robots.txt or custom files) — except', 'fast-migrate-server-to-server' ); ?>
                                                 <strong><?php esc_html_e( 'wp-config.php, WordPress core files, .git, and vendor/node_modules', 'fast-migrate-server-to-server' ); ?></strong>
                                                 <?php esc_html_e( ', which are never touched.', 'fast-migrate-server-to-server' ); ?>
+                                        </p>
+                                        <p class="description">
+                                                <strong><?php esc_html_e( '.htaccess', 'fast-migrate-server-to-server' ); ?></strong>
+                                                <?php esc_html_e( 'is excluded by default to avoid lockouts. Check it in the Advanced panel only if you specifically need it copied.', 'fast-migrate-server-to-server' ); ?>
                                         </p>
 
                                         <details class="hostwpio-fm-advanced">
