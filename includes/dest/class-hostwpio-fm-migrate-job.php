@@ -6,6 +6,7 @@
  *         → extract → swap → finalize → awaiting_confirm → purge → done
  * (waiting_source = transient-failure retry state for handshake: the source
  * was unreachable; retried lazily via the watchdog.)
+ * Post-migration: go_live (URL search & replace to the live domain) → live.
  * Plus:  abort, rollback, rollback_done.
  *
  * @package FastMigrationServerToServer
@@ -66,6 +67,11 @@ class HostWPIO_FM_Migrate_Job
                 // HostWPIO_FM_Swapper::record_new_path()) would otherwise collide
                 // with or pollute the fresh import.
                 HostWPIO_FM_Db_Importer::drop_temp_tables();
+
+                // A fresh migration supersedes any earlier "take this website
+                // live" state from a previous job — job-based or standalone.
+                HostWPIO_FM_Go_Live::clear_live_record();
+                HostWPIO_FM_Go_Live::standalone_clear();
 
                 HostWPIO_FM_Swapper::clear_new_paths_manifest();
 
@@ -295,11 +301,14 @@ class HostWPIO_FM_Migrate_Job
                                 $pct = 90 + 4 * ($q > 0 ? min(1, $ai / $q) : 1);
                                 break;
                         case 'swap':
+                        case 'php_gate_blocked':
                                 $pct = 95;
                                 break;
                         case 'finalize':
                         case 'awaiting_confirm':
                         case 'purge':
+                        case 'go_live':
+                        case 'live':
                         case 'done':
                                 $pct = 100;
                                 break;
@@ -371,10 +380,21 @@ class HostWPIO_FM_Migrate_Job
                                 return self::tick_finalize($job_dir, $state);
                         case 'awaiting_confirm':
                                 return $state;
+                        case 'go_live':
+                                return self::tick_go_live($job_dir, $state);
+                        case 'live':
+                                // Terminal phase: URL replace done, site points at the
+                                // live domain. Nothing to tick.
+                                return $state;
                         case 'needs_attention':
                                 // Terminal phase: site migrated but health check failed.
                                 // Frontend shows diagnosis UI with fix steps + rollback.
                                 // User can retry (re-check) or rollback from here.
+                                return $state;
+                        case 'php_gate_blocked':
+                                // Parked: pre-swap PHP gate found incompatible plugins.
+                                // Waiting for the user to raise PHP (then reset + re-run)
+                                // or force the migration with incompatible items disabled.
                                 return $state;
                         case 'purge':
                                 return self::tick_purge($job_dir, $state);
@@ -625,6 +645,37 @@ class HostWPIO_FM_Migrate_Job
                 }
                 $state['rate_bytes'] = $result['bytes_done'];
                 $state['rate_time'] = $now;
+
+                // ─────────────────────────────────────────────────────────────
+                // SLOW-HOST WARNING. A sustained, slow-but-positive transfer
+                // rate usually means host-side CPU/bandwidth throttling (on the
+                // source, the destination, or the network between them) — not a
+                // stuck migration. Warn once the EMA rate stays under
+                // SLOW_RATE_BPS for SLOW_WARN_AFTER seconds; recovers once it
+                // climbs back above SLOW_RECOVER_BPS. Emitted once per job.
+                if (!isset($state['slow_since'])) {
+                        $state['slow_since'] = 0;
+                }
+                $rate_now = isset($state['progress']['rate']) ? (float) $state['progress']['rate'] : 0;
+                if ($rate_now > 0 && $rate_now < HOSTWPIO_FM_SLOW_RATE_BPS) {
+                        if (0 === (int) $state['slow_since']) {
+                                $state['slow_since'] = time();
+                        } elseif (empty($state['slow_warned']) && (time() - (int) $state['slow_since']) >= HOSTWPIO_FM_SLOW_WARN_AFTER) {
+                                $state['slow_warned'] = true;
+                                $slow_msg = sprintf(
+                                        /* translators: %s: measured transfer speed, e.g. "310 KB/s" */
+                                        __('⚠ Transfer speed is very slow (~%s). This is set by whichever host is slower — the SOURCE server’s CPU/bandwidth throttling is just as common as the destination’s, and so is a slow network path between the two. The migration will keep going, but it may take a long time; if this is unexpected, check both hosts for limits (I/O, CPU, bandwidth) or contact your host.', 'fast-migrate-server-to-server'),
+                                        HostWPIO_FM_Helpers::human_bytes($rate_now) . '/s'
+                                );
+                                $state['warnings'] = HostWPIO_FM_Helpers::append_warnings($state['warnings'], $slow_msg);
+                                HostWPIO_FM_Logger::log($job_dir, 'warn', sprintf('Slow transfer detected: %s/s sustained for %ds — warning surfaced to the user.', HostWPIO_FM_Helpers::human_bytes($rate_now), HOSTWPIO_FM_SLOW_WARN_AFTER));
+                        }
+                } elseif ($rate_now >= HOSTWPIO_FM_SLOW_RECOVER_BPS || 0 === $rate_now) {
+                        // Fully recovered (or unknown/stalled) — clear the timer.
+                        $state['slow_since'] = 0;
+                }
+                // else: rate between slow and recovered — hold the timer so brief
+                // dips above the threshold don't reset a genuinely slow run.
 
                 // Log each archive the moment it completes (visible progress beats).
                 // Tracks which archive NAMES have already been logged and confirms
@@ -1204,6 +1255,7 @@ class HostWPIO_FM_Migrate_Job
                 if (empty($state['last_heartbeat']) || (time() - (int) $state['last_heartbeat']) >= 10) {
                         HostWPIO_FM_Logger::log($job_dir, 'info', sprintf('Rewriting URLs: table %d/%d, %s values updated…', min($tables_done + 1, $tables_total), max(1, $tables_total), number_format_i18n($result['replaced'])));
                         $state['last_heartbeat'] = time();
+                        HostWPIO_FM_State::touch_current_lock();
                 }
 
                 if ($result['complete']) {
@@ -1262,6 +1314,10 @@ class HostWPIO_FM_Migrate_Job
                 if (empty($state['last_heartbeat']) || (time() - (int) $state['last_heartbeat']) >= 10) {
                         HostWPIO_FM_Logger::log($job_dir, 'info', sprintf('Extracting files: %s entries unpacked…', number_format_i18n(isset($result['cursor']['extracted']) ? $result['cursor']['extracted'] : 0)));
                         $state['last_heartbeat'] = time();
+                        // Keep the owner lock's heartbeat alive through the (often
+                        // long) extraction phase so a second worker can never steal
+                        // the job mid-extract and run it twice concurrently.
+                        HostWPIO_FM_State::touch_current_lock();
                 }
 
                 if ($result['error']) {
@@ -1345,6 +1401,7 @@ class HostWPIO_FM_Migrate_Job
                 if (empty($state['last_heartbeat']) || (time() - (int) $state['last_heartbeat']) >= 10) {
                         HostWPIO_FM_Logger::log($job_dir, 'info', sprintf('Rewriting asset files: %d updated, %d checked…', $rewritten, isset($result['cursor']['scanned']) ? $result['cursor']['scanned'] : 0));
                         $state['last_heartbeat'] = time();
+                        HostWPIO_FM_State::touch_current_lock();
                 }
 
                 $root_staging_exists = is_dir(trailingslashit($job_dir) . 'staging-root');
@@ -1424,20 +1481,70 @@ class HostWPIO_FM_Migrate_Job
                 // explicit PHP floors above this server's version and refuse the swap
                 // BEFORE any damage.
                 if (empty($state['php_gate_done'])) {
-                        $blockers = self::scan_staged_php_requirements($job_dir);
-                        if (!empty($blockers)) {
-                                $state['errors'][] = sprintf(
-                                        /* translators: 1: PHP version 2: plugin list */
-                                        __('Migration stopped before activating: this server runs PHP %1$s, but these migrated plugins require a newer PHP: %2$s. Raise this server’s PHP version in your hosting panel, then re-run the migration. Your site was NOT modified.', 'fast-migrate-server-to-server'),
-                                        PHP_VERSION,
-                                        implode(', ', $blockers)
+                        $php_reqs = self::scan_staged_php_requirements($job_dir);
+                        $has_issues = !empty($php_reqs['plugins']) || !empty($php_reqs['themes']);
+
+                        if ($has_issues && empty($state['php_gate_force'])) {
+                                // PARK for a human decision instead of failing: the
+                                // destination is untouched, and the user can either raise
+                                // this server's PHP and re-run, or continue now with the
+                                // incompatible plugins disabled.
+                                $state['phase'] = 'php_gate_blocked';
+                                $state['php_gate_blockers'] = $php_reqs;
+                                $state['progress']['percent'] = 95;
+                                $state['progress']['label'] = self::php_gate_blocked_message($state, $php_reqs);
+                                $state['warnings'] = HostWPIO_FM_Helpers::append_warnings($state['warnings'], $state['progress']['label']);
+                                HostWPIO_FM_Logger::log(
+                                        $job_dir,
+                                        'warn',
+                                        'Pre-swap PHP gate: paused — ' . implode(', ', self::php_gate_flat_list($php_reqs)) . ' require newer PHP than ' . PHP_VERSION . '. Site untouched.'
                                 );
-                                $state['phase'] = 'failed';
-                                HostWPIO_FM_Logger::log($job_dir, 'error', 'Pre-swap PHP gate: blocked by ' . implode(', ', $blockers) . ' (server PHP ' . PHP_VERSION . '). Live site untouched.');
+                                HostWPIO_FM_State::write($job_dir, $state);
                                 return $state;
                         }
+
+                        if ($has_issues) {
+                                // User chose "Migrate anyway": disable incompatible plugins
+                                // (and switch away from an incompatible active theme) so the
+                                // site cannot white-screen, then continue the swap.
+                                $disabled = self::deactivate_incompatible_plugins($job_dir, $php_reqs['plugins']);
+                                $theme_switch = self::switch_incompatible_theme($job_dir, $php_reqs['themes']);
+
+                                if (!empty($disabled)) {
+                                        $state['warnings'] = HostWPIO_FM_Helpers::append_warnings(
+                                                $state['warnings'],
+                                                sprintf(
+                                                        /* translators: 1: PHP version 2: plugin list */
+                                                        __('These migrated plugins were disabled because this server runs PHP %1$s but they require a newer version (they may not work at all here): %2$s. Raise this server’s PHP version, then re-enable them on the destination.', 'fast-migrate-server-to-server'),
+                                                        PHP_VERSION,
+                                                        implode(', ', array_map('basename', $disabled))
+                                                )
+                                        );
+                                }
+                                if (is_string($theme_switch) && 'none-compatible' !== $theme_switch) {
+                                        $state['warnings'] = HostWPIO_FM_Helpers::append_warnings(
+                                                $state['warnings'],
+                                                sprintf(
+                                                        /* translators: %s: theme slug */
+                                                        __('The migrated site’s active theme requires a newer PHP version than this server runs, so it was switched to "%s". Raise this server’s PHP version, then re-activate your theme.', 'fast-migrate-server-to-server'),
+                                                        $theme_switch
+                                                )
+                                        );
+                                } elseif ('none-compatible' === $theme_switch) {
+                                        $state['warnings'] = HostWPIO_FM_Helpers::append_warnings(
+                                                $state['warnings'],
+                                                __('The migrated site’s active theme requires a newer PHP version than this server runs, and no compatible theme is available — the site may display incorrectly until you raise this server’s PHP version.', 'fast-migrate-server-to-server')
+                                        );
+                                }
+                                HostWPIO_FM_Logger::log(
+                                        $job_dir,
+                                        'warn',
+                                        'Pre-swap PHP gate: user chose to continue — disabled ' . count($disabled) . ' incompatible plugin(s)' . (is_string($theme_switch) ? ', switched theme to ' . $theme_switch : '') . '.'
+                                );
+                        }
+
                         $state['php_gate_done'] = true;
-                        HostWPIO_FM_Logger::log($job_dir, 'info', 'Pre-swap PHP gate: staged plugins compatible with PHP ' . PHP_VERSION . '.');
+                        HostWPIO_FM_Logger::log($job_dir, 'info', 'Pre-swap PHP gate: ' . ($has_issues ? 'forced through with incompatible items disabled (server PHP ' . PHP_VERSION . ').' : 'staged plugins/themes compatible with PHP ' . PHP_VERSION . '.'));
                         HostWPIO_FM_State::write($job_dir, $state);
                         // Only return if budget is low — on fast hosts the PHP gate
                         // takes <5s and we can continue to DB prep in the same tick.
@@ -2070,71 +2177,222 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
         }
 
         /**
-         * Scan staged plugins for PHP requirements this server cannot satisfy.
+         * Scan staged plugins AND themes for PHP requirements this server
+         * cannot satisfy.
          *
          * Two signals, both cheap (headers only, no code execution):
-         * 1. The "Requires PHP:" plugin header (WordPress standard).
+         * 1. The "Requires PHP:" header (WordPress standard).
          * 2. Composer installations: vendor/composer/platform_check.php contains
          *    the literal required version (e.g. 80100).
          *
          * @param string $job_dir Job dir.
-         * @return string[] "plugin (needs X.Y)" entries for unsatisfiable floors.
+         * @return array { plugins: array<string,string>, themes: array<string,string> }
+         *                slug => required PHP for items above this server's PHP.
          */
         private static function scan_staged_php_requirements($job_dir)
         {
-                $staged_plugins = trailingslashit($job_dir) . 'staging/plugins';
-                $blockers = array();
-                if (!is_dir($staged_plugins)) {
-                        return $blockers;
-                }
-
-                foreach (glob($staged_plugins . '/*', GLOB_ONLYDIR) ?: array() as $dir) {
-                        // Defense in depth: glob()/file_get_contents() below transparently
-                        // follow symlinks. The extractor already strips every symlink
-                        // right after unpacking — kept as a second, independent guard.
-                        if (is_link($dir)) {
+                $result = array('plugins' => array(), 'themes' => array());
+                foreach (array('plugins', 'themes') as $kind) {
+                        $root = trailingslashit($job_dir) . 'staging/' . $kind;
+                        if (!is_dir($root)) {
                                 continue;
                         }
-                        $slug = basename($dir);
-                        $required = null;
-
-                        // Signal 1: "Requires PHP" header in the main plugin file(s).
-                        foreach (glob($dir . '/*.php') ?: array() as $file) {
-                                if (is_link($file)) {
+                        foreach (glob($root . '/*', GLOB_ONLYDIR) ?: array() as $dir) {
+                                // Defense in depth: glob()/file_get_contents() below
+                                // transparently follow symlinks. The extractor already
+                                // strips every symlink right after unpacking — kept as a
+                                // second, independent guard.
+                                if (is_link($dir)) {
                                         continue;
                                 }
-                                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-                                $head = (string) file_get_contents($file, false, null, 0, 8192);
-                                if (preg_match('/^\s*\*?\s*Requires PHP:\s*([0-9.]+)/mi', $head, $m)) {
-                                        $required = $m[1];
-                                        break;
-                                }
-                                // Only inspect headers of files that look like plugin mains.
-                                if (false !== strpos($head, 'Plugin Name:')) {
-                                        break;
+                                $required = self::scan_item_php_requirement($dir);
+                                if (null !== $required && version_compare(PHP_VERSION, $required, '<')) {
+                                        $result[ $kind ][ basename($dir) ] = $required;
                                 }
                         }
+                }
+                return apply_filters('hostwpio_fm_php_gate_blockers', $result, $job_dir);
+        }
 
-                        // Signal 2: Composer platform check.
-                        $platform = $dir . '/vendor/composer/platform_check.php';
-                        if (file_exists($platform) && !is_link($platform)) {
-                                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-                                $src = (string) file_get_contents($platform, false, null, 0, 4096);
-                                if (preg_match('/PHP_VERSION_ID\s*<\s*(\d{5,6})/', $src, $m)) {
-                                        $id = (int) $m[1];
-                                        $ver = floor($id / 10000) . '.' . floor(($id % 10000) / 100);
-                                        if (null === $required || version_compare($ver, $required, '>')) {
-                                                $required = $ver;
-                                        }
-                                }
+        /**
+         * Highest PHP requirement declared by one staged plugin/theme folder.
+         *
+         * @param string $dir Item directory.
+         * @return string|null Required PHP (e.g. "8.2") or null.
+         */
+        private static function scan_item_php_requirement($dir)
+        {
+                $required = null;
+
+                // Signal 1: "Requires PHP" header in the main file(s).
+                foreach (glob($dir . '/*.php') ?: array() as $file) {
+                        if (is_link($file)) {
+                                continue;
                         }
-
-                        if (null !== $required && version_compare(PHP_VERSION, $required, '<')) {
-                                $blockers[] = $slug . ' (needs PHP ' . $required . ')';
+                        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+                        $head = (string) file_get_contents($file, false, null, 0, 8192);
+                        if (preg_match('/^\s*\*?\s*Requires PHP:\s*([0-9.]+)/mi', $head, $m)) {
+                                $required = $m[1];
+                                break;
+                        }
+                        // Only inspect headers of files that look like plugin mains.
+                        if (false !== strpos($head, 'Plugin Name:') || false !== strpos($head, 'Theme Name:')) {
+                                break;
                         }
                 }
 
-                return apply_filters('hostwpio_fm_php_gate_blockers', $blockers, $job_dir);
+                // Signal 2: Composer platform check.
+                $platform = $dir . '/vendor/composer/platform_check.php';
+                if (file_exists($platform) && !is_link($platform)) {
+                        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+                        $src = (string) file_get_contents($platform, false, null, 0, 4096);
+                        if (preg_match('/PHP_VERSION_ID\s*<\s*(\d{5,6})/', $src, $m)) {
+                                $id = (int) $m[1];
+                                $ver = floor($id / 10000) . '.' . floor(($id % 10000) / 100);
+                                if (null === $required || version_compare($ver, $required, '>')) {
+                                        $required = $ver;
+                                }
+                        }
+                }
+
+                return $required;
+        }
+
+        /**
+         * Flat "slug (needs PHP X.Y)" list from the structured scanner result.
+         *
+         * @param array $php_reqs Structured { plugins, themes } maps.
+         * @return string[]
+         */
+        private static function php_gate_flat_list($php_reqs)
+        {
+                $list = array();
+                foreach (array('plugins', 'themes') as $kind) {
+                        foreach ((array) $php_reqs[ $kind ] as $slug => $ver) {
+                                $list[] = $slug . ' (needs PHP ' . $ver . ')';
+                        }
+                }
+                return $list;
+        }
+
+        /**
+         * Human-readable warning shown while the job is parked on the PHP gate.
+         *
+         * @param array $state    Job state.
+         * @param array $php_reqs Structured { plugins, themes } maps.
+         * @return string
+         */
+        private static function php_gate_blocked_message($state, $php_reqs)
+        {
+                $src_php = isset($state['manifest']['source_env']['php'])
+                        ? $state['manifest']['source_env']['php']
+                        : __('unknown', 'fast-migrate-server-to-server');
+                return sprintf(
+                        /* translators: 1: this server's PHP version 2: plugin/theme list 3: source PHP version */
+                        __('⚠ Migration paused before activating: this server runs PHP %1$s, but these migrated plugins/themes require a newer PHP and may cause a FATAL error (white screen) on this server: %2$s. Make sure this server’s PHP version matches the source (which ran PHP %3$s). You can raise this server’s PHP version and re-run, or click "Migrate anyway" to continue with the incompatible plugins disabled. Your site was NOT modified yet.', 'fast-migrate-server-to-server'),
+                        PHP_VERSION,
+                        implode(', ', self::php_gate_flat_list($php_reqs)),
+                        $src_php
+                );
+        }
+
+        /**
+         * Remove incompatible plugins from the imported active_plugins list so
+         * they cannot fatal the migrated site. Runs against the temp options
+         * table before the DB swap.
+         *
+         * @param string $job_dir Job dir (kept for signature symmetry).
+         * @param array  $plugins slug => required PHP.
+         * @return string[] active_plugins entries that were removed.
+         */
+        private static function deactivate_incompatible_plugins($job_dir, array $plugins)
+        {
+                global $wpdb;
+                if (empty($plugins)) {
+                        return array();
+                }
+                $tmp_options = HOSTWPIO_FM_TMP_PREFIX . $wpdb->prefix . 'options';
+                if (!in_array($tmp_options, HostWPIO_FM_Db_Importer::temp_tables(), true)) {
+                        return array();
+                }
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $active_raw = $wpdb->get_var($wpdb->prepare('SELECT option_value FROM %i WHERE option_name = %s', $tmp_options, 'active_plugins'));
+                $active = $active_raw ? @unserialize($active_raw, array('allowed_classes' => false)) : array(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+                if (!is_array($active)) {
+                        $active = array();
+                }
+                $slugs = array_keys($plugins);
+                $disabled = array();
+                $kept = array();
+                foreach ($active as $entry) {
+                        $dir = strtok((string) $entry, '/');
+                        if (in_array($dir, $slugs, true)) {
+                                $disabled[] = $entry;
+                                continue;
+                        }
+                        $kept[] = $entry;
+                }
+                if (!empty($disabled)) {
+                        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                        $wpdb->query(
+                                $wpdb->prepare(
+                                        'UPDATE %i SET option_value = %s WHERE option_name = %s',
+                                        $tmp_options,
+                                        serialize(array_values($kept)), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+                                        'active_plugins'
+                                )
+                        );
+                }
+                return $disabled;
+        }
+
+        /**
+         * Switch the imported site's active theme away from an incompatible
+         * theme to the first compatible staged theme (best effort).
+         *
+         * @param string $job_dir Job dir.
+         * @param array  $themes  slug => required PHP.
+         * @return string|null New theme slug, 'none-compatible', or null (no change).
+         */
+        private static function switch_incompatible_theme($job_dir, array $themes)
+        {
+                global $wpdb;
+                if (empty($themes)) {
+                        return null;
+                }
+                $tmp_options = HOSTWPIO_FM_TMP_PREFIX . $wpdb->prefix . 'options';
+                if (!in_array($tmp_options, HostWPIO_FM_Db_Importer::temp_tables(), true)) {
+                        return null;
+                }
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $template   = (string) $wpdb->get_var($wpdb->prepare('SELECT option_value FROM %i WHERE option_name = %s', $tmp_options, 'template'));
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $stylesheet = (string) $wpdb->get_var($wpdb->prepare('SELECT option_value FROM %i WHERE option_name = %s', $tmp_options, 'stylesheet'));
+                if (empty($themes[ $template ]) && empty($themes[ $stylesheet ])) {
+                        return null; // Active theme is compatible.
+                }
+                $staged_themes = trailingslashit($job_dir) . 'staging/themes';
+                $candidate = '';
+                if (is_dir($staged_themes)) {
+                        foreach (scandir($staged_themes) as $t) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_scandir
+                                if ('.' === $t || '..' === $t || !is_dir($staged_themes . '/' . $t)) {
+                                        continue;
+                                }
+                                if (isset($themes[ $t ])) {
+                                        continue;
+                                }
+                                $candidate = $t;
+                                break;
+                        }
+                }
+                if ('' === $candidate) {
+                        return 'none-compatible';
+                }
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $wpdb->query($wpdb->prepare('UPDATE %i SET option_value = %s WHERE option_name = %s', $tmp_options, $candidate, 'template'));
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $wpdb->query($wpdb->prepare('UPDATE %i SET option_value = %s WHERE option_name = %s', $tmp_options, $candidate, 'stylesheet'));
+                return $candidate;
         }
 
         /**
@@ -2218,6 +2476,128 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                 $state['progress']['label'] = __('Migration complete! Heading to the login screen — sign in with your SOURCE site’s credentials…', 'fast-migrate-server-to-server');
                 HostWPIO_FM_Logger::log($job_dir, 'info', 'Migration finished in ' . $report['duration_s'] . 's. Login redirect issued (wp-login).');
                 return $state;
+        }
+
+        /**
+         * Go Live phase: URL search & replace to point this migrated site at
+         * the live domain, running as normal background ticks so it is
+         * resumable and shows live progress. Delegates the actual work to
+         * HostWPIO_FM_Go_Live (WP-CLI subprocess per table, or the built-in
+         * PHP replacer when no WP-CLI binary exists).
+         *
+         * @param string $job_dir Dir.
+         * @param array  $state   State.
+         * @return array
+         */
+        private static function tick_go_live($job_dir, $state)
+        {
+                if (empty($state['go_live'])) {
+                        // Defensive: a tick reaching this phase without a go_live
+                        // record can only mean corrupted state — park back in a
+                        // human-readable phase instead of spinning.
+                        $state['phase'] = 'awaiting_confirm';
+                        return $state;
+                }
+
+                HostWPIO_FM_Go_Live::advance($state['go_live']);
+
+                if ('done' === $state['go_live']['status']) {
+                        $state['phase'] = 'live';
+                        $state['progress']['percent'] = 100;
+                        $state['progress']['label'] = !empty($state['go_live']['label']) ? $state['go_live']['label'] : $state['progress']['label'];
+                        HostWPIO_FM_Logger::log($job_dir, 'info', 'Go Live complete — the site now points at ' . $state['go_live']['replace'] . '. Next step: point the domain’s DNS at this server.');
+                } elseif ('error' === $state['go_live']['status']) {
+                        $state['errors'][] = $state['go_live']['error'];
+                        $state['phase'] = 'failed';
+                        HostWPIO_FM_Logger::log($job_dir, 'error', 'Go Live failed: ' . $state['go_live']['error']);
+                } else {
+                        $state['progress']['label'] = !empty($state['go_live']['label']) ? $state['go_live']['label'] : $state['progress']['label'];
+                        if (empty($state['last_heartbeat']) || (time() - (int) $state['last_heartbeat']) >= 10) {
+                                HostWPIO_FM_Logger::log($job_dir, 'info', $state['go_live']['label']);
+                                $state['last_heartbeat'] = time();
+                                HostWPIO_FM_State::touch_current_lock();
+                        }
+                }
+                return $state;
+        }
+
+        /**
+         * Start the "Take this website live" step.
+         *
+         * Validates the phase (only after a completed destination migration),
+         * records the search/replace strings, picks the engine (WP-CLI when a
+         * binary is usable, else the built-in PHP replacer), and hands the job
+         * to the normal tick machinery.
+         *
+         * @param string $search  Text to find (usually the temporary URL).
+         * @param string $replace Text to replace with (usually the live domain).
+         * @return true|WP_Error
+         */
+        public static function start_go_live($search, $replace)
+        {
+                $search  = trim((string) $search);
+                $replace = trim((string) $replace);
+
+                if ('' === $search || '' === $replace) {
+                        return new WP_Error('hostwpio_fm_golive_empty', __('Both the "find" and "replace" values are required.', 'fast-migrate-server-to-server'));
+                }
+                if ($search === $replace) {
+                        return new WP_Error('hostwpio_fm_golive_same', __('The "find" and "replace" values are identical — there is nothing to change.', 'fast-migrate-server-to-server'));
+                }
+
+                $job = HostWPIO_FM_State::get_active_job();
+                if (!$job || 'dest' !== $job['role']) {
+                        return new WP_Error('hostwpio_fm_no_job', __('No destination migration job found.', 'fast-migrate-server-to-server'));
+                }
+                $state = HostWPIO_FM_State::read($job['dir']);
+                if (!$state) {
+                        return new WP_Error('hostwpio_fm_no_state', __('Job state unreadable.', 'fast-migrate-server-to-server'));
+                }
+                // A Go Live that errored is retryable from the failed phase —
+                // the user fixes the strings and tries again.
+                if (!in_array($state['phase'], array('awaiting_confirm', 'done'), true)) {
+                        $go_live_error = !empty($state['go_live']['status']) && 'error' === $state['go_live']['status'];
+                        if (!('failed' === $state['phase'] && $go_live_error)) {
+                                return new WP_Error('hostwpio_fm_bad_phase', __('"Take this website live" is only available after a completed migration.', 'fast-migrate-server-to-server'));
+                        }
+                }
+                if (!empty($state['go_live']['status']) && 'done' === $state['go_live']['status']) {
+                        return new WP_Error('hostwpio_fm_already_live', __('This site is already live.', 'fast-migrate-server-to-server'));
+                }
+
+                // Job-based go_live supersedes any standalone (no-job) record.
+                HostWPIO_FM_Go_Live::standalone_clear();
+
+                $state['go_live'] = array(
+                        'search'     => $search,
+                        'replace'    => $replace,
+                        'status'     => 'queued',
+                        'tables'     => array(),
+                        'index'      => 0,
+                        'replaced'   => 0,
+                        'php_cursor' => array(),
+                        'error'      => null,
+                        'label'      => __('Replacing URLs to take this site live…', 'fast-migrate-server-to-server'),
+                        'started'    => time(),
+                        'finished'   => null,
+                );
+                $state['phase'] = 'go_live';
+                $state['progress']['label'] = __('Replacing URLs to take this site live…', 'fast-migrate-server-to-server');
+                $state['progress']['percent'] = 100;
+
+                HostWPIO_FM_Logger::log(
+                        $job['dir'],
+                        'info',
+                        sprintf(
+                                'Go Live started: replacing "%s" with "%s".',
+                                $search,
+                                $replace
+                        )
+                );
+
+                HostWPIO_FM_State::write($job['dir'], $state);
+                HostWPIO_FM_Job_Runner::kick($state);
+                return true;
         }
 
         /**
@@ -2378,6 +2758,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                 HostWPIO_FM_Keys::revoke();
                 delete_transient('hostwpio_fm_live_prev');
                 delete_transient('hostwpio_fm_disk_estimate');
+                // A rollback restores the pre-migration site — it is no longer
+                // "live" at whatever domain Go Live had pointed it to, and any
+                // standalone search & replace state is moot.
+                HostWPIO_FM_Go_Live::clear_live_record();
+                HostWPIO_FM_Go_Live::standalone_clear();
 
                 $state['phase'] = 'rollback_done';
                 $state['rollback_available'] = false;
@@ -2409,13 +2794,13 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 
                 switch ($action) {
                         case 'confirm':
-                                if ('awaiting_confirm' !== $state['phase']) {
+                                if (!in_array($state['phase'], array('awaiting_confirm', 'live'), true)) {
                                         return new WP_Error('hostwpio_fm_bad_phase', __('Nothing to confirm right now.', 'fast-migrate-server-to-server'));
                                 }
                                 $state['phase'] = 'purge';
                                 break;
                         case 'abort':
-                                if (in_array($state['phase'], array('swap', 'finalize', 'awaiting_confirm', 'purge', 'done'), true)) {
+                                if (in_array($state['phase'], array('swap', 'finalize', 'awaiting_confirm', 'purge', 'done', 'live'), true)) {
                                         return new WP_Error('hostwpio_fm_bad_phase', __('Too late to abort — use Rollback instead.', 'fast-migrate-server-to-server'));
                                 }
                                 $state['phase'] = 'abort';
@@ -2425,6 +2810,16 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                                         return new WP_Error('hostwpio_fm_bad_phase', __('No rollback data is available.', 'fast-migrate-server-to-server'));
                                 }
                                 $state['phase'] = 'rollback';
+                                break;
+                        case 'force_php_gate':
+                                if ('php_gate_blocked' !== $state['phase']) {
+                                        return new WP_Error('hostwpio_fm_bad_phase', __('Nothing to force right now.', 'fast-migrate-server-to-server'));
+                                }
+                                // User accepted the risk: proceed with the swap and
+                                // disable incompatible plugins (handled inside tick_swap
+                                // when php_gate_force is set).
+                                $state['php_gate_force'] = true;
+                                $state['phase'] = 'swap';
                                 break;
                         default:
                                 return new WP_Error('hostwpio_fm_bad_action', __('Unknown action.', 'fast-migrate-server-to-server'));

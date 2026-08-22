@@ -801,13 +801,21 @@ class HostWPIO_FM_Puller {
                 // accurate after reassembly unlinks segments.
                 clearstatcache();
                 foreach ( $manifest['archives'] as $archive ) {
+                        // Hard ceiling: no single archive can ever contribute more
+                        // than its manifest byte count. Without this cap, a source
+                        // that ignores Range headers (returning the full file for
+                        // every segmented request) or leftover chunk sidecars can
+                        // inflate the counter far past 100%. Total bytes = sum of
+                        // per-archive min(size, expected), so progress never exceeds
+                        // the real total.
+                        $max = (int) $archive['bytes'];
                         $final = $dl_dir . '/' . str_replace( '/', '__', $archive['name'] );
                         if ( file_exists( $final . '.extracted' ) ) {
-                                $bytes += (int) $archive['bytes']; // Hot-extracted: zip deleted, fully received.
+                                $bytes += $max; // Hot-extracted: zip deleted, fully received.
                                 continue;
                         }
                         if ( file_exists( $final ) ) {
-                                $bytes += filesize( $final );
+                                $bytes += min( filesize( $final ), $max );
                                 continue;
                         }
                         // Segment-split downloads in flight (tail accelerator).
@@ -843,7 +851,7 @@ class HostWPIO_FM_Puller {
                         // diagnostic sidecar alone must never be enough to make this
                         // branch win over checking the fully-reassembled .part below.
                         if ( $has_data ) {
-                                $bytes += $seg_bytes;
+                                $bytes += min( $seg_bytes, $max );
                                 continue;
                         }
                         // Reassembly in progress: the temp file (.part.reassembling)
@@ -851,7 +859,7 @@ class HostWPIO_FM_Puller {
                         // the .part rename. Count it so progress doesn't dip during
                         // that transition.
                         if ( file_exists( $final . '.part.reassembling' ) ) {
-                                $bytes += filesize( $final . '.part.reassembling' );
+                                $bytes += min( filesize( $final . '.part.reassembling' ), $max );
                                 continue;
                         }
                         // Normal (non-segmented) download: count .part if it
@@ -860,13 +868,16 @@ class HostWPIO_FM_Puller {
                         // NOT exist yet (fresh single-stream download where curl
                         // is writing chunks before the first one is appended to
                         // .part) — otherwise progress is invisible until the
-                        // first chunk completes.
+                        // first chunk completes. Capped at the archive's expected
+                        // size so sidecar + part can never double-count past 100%.
+                        $this_bytes = 0;
                         if ( file_exists( $final . '.part' ) ) {
-                                $bytes += filesize( $final . '.part' );
+                                $this_bytes += filesize( $final . '.part' );
                         }
                         foreach ( glob( $final . '.part.chunk*' ) ?: array() as $chunk ) {
-                                $bytes += filesize( $chunk );
+                                $this_bytes += filesize( $chunk );
                         }
+                        $bytes += min( $this_bytes, $max );
                 }
                 return $bytes;
         }

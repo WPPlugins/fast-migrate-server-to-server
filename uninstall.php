@@ -33,9 +33,12 @@ delete_option( 'hostwpio_fm_job_lock' );
 delete_option( 'hostwpio_fm_dest_caps' );
 delete_option( 'hostwpio_fm_dest_connected' );
 delete_option( 'hostwpio_fm_integrity_state' );
+delete_option( 'hostwpio_fm_live' );
 delete_transient( 'hostwpio_fm_live_prev' );
 delete_transient( 'hostwpio_fm_disk_estimate' );
 delete_transient( 'hostwpio_fm_host_profile' );
+delete_transient( 'hostwpio_fm_golive' );
+delete_transient( 'hostwpio_fm_wpcli' );
 
 wp_clear_scheduled_hook( 'hostwpio_fm_watchdog' );
 wp_clear_scheduled_hook( 'hostwpio_fm_watchdog_once' );

@@ -77,7 +77,7 @@ class HostWPIO_FM_Plugin {
                         return $message;
                 }
                 $state = HostWPIO_FM_State::read( $job['dir'] );
-                if ( ! $state || ! in_array( $state['phase'], array( 'finalize', 'awaiting_confirm', 'purge', 'done' ), true ) ) {
+                if ( ! $state || ! in_array( $state['phase'], array( 'finalize', 'awaiting_confirm', 'purge', 'done', 'live' ), true ) ) {
                         return $message;
                 }
                 $notice = '<div class="message" style="border-left-color:#2fb344;">'

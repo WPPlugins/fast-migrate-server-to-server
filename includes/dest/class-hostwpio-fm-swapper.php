@@ -336,6 +336,9 @@ class HostWPIO_FM_Swapper {
                 $pair_chunks     = array_chunk( $pairs, $pairs_per_batch );
                 $t_rename        = microtime( true );
                 foreach ( $pair_chunks as $chunk_index => $chunk ) {
+                        // Keep the owner lock fresh while the atomic RENAME runs —
+                        // some hosts take a while on hundreds of pairs.
+                        HostWPIO_FM_State::touch_current_lock();
                         // Check time budget before each batch — if we're running
                         // low, return a retryable error so the swap re-enters
                         // next tick. The swap-in-progress detection in
@@ -486,6 +489,10 @@ class HostWPIO_FM_Swapper {
                         if ( '.' === $entry || '..' === $entry ) {
                                 continue;
                         }
+                        // Keep the owner lock fresh through the (often long) swap —
+                        // the lock TTL is a crash-recovery fallback, so a slow but
+                        // healthy swap tick must prove it's alive periodically.
+                        HostWPIO_FM_State::touch_current_lock();
                         // BUDGET CHECK: each directory rename can take time on
                         // large filesystems (plugins with thousands of files,
                         // uploads with millions). If we're running low on PHP
@@ -602,6 +609,7 @@ class HostWPIO_FM_Swapper {
                                 if ( '.' === $entry || '..' === $entry ) {
                                         continue;
                                 }
+                                HostWPIO_FM_State::touch_current_lock();
                                 // BUDGET CHECK: moving destination-only extras
                                 // aside can be slow on large directories.
                                 if ( ! HostWPIO_FM_Helpers::have_time( 5.0 ) ) {
@@ -757,6 +765,7 @@ class HostWPIO_FM_Swapper {
                         if ( ! HostWPIO_FM_Helpers::have_time( 0.5 ) ) {
                                 return 'retry:Moving your site’s root-level files into place…';
                         }
+                        HostWPIO_FM_State::touch_current_lock();
                         if ( ! $file->isFile() ) {
                                 continue;
                         }
@@ -967,6 +976,12 @@ class HostWPIO_FM_Swapper {
                                 }
 
                                 $wpdb->query( 'SET SESSION foreign_key_checks = 0' );
+
+                                // Drop each migrated live table (the one occupying a
+                                // name whose hfmold_ original is about to be renamed
+                                // back). Tables the migration EXCLUDED were never
+                                // imported and never renamed aside — they are still
+                                // live and must NOT be touched.
                                 $pairs = array();
                                 foreach ( $old_tables as $old ) {
                                         $live = substr( $old, strlen( HOSTWPIO_FM_OLD_PREFIX ) );

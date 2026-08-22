@@ -116,17 +116,25 @@ class HostWPIO_FM_Replacer
          *   cols: array|null, replaced: int
          * }
          *
-         * @param array $cursor Cursor.
-         * @param array $map    Replacement map.
+         * @param array         $cursor   Cursor.
+         * @param array         $map      Replacement map.
+         * @param array|null    $tables   Optional explicit table list (defaults to
+         *                                the imported temp tables). Used by the
+         *                                "Take this website live" flow, which walks
+         *                                the LIVE, already-swapped tables instead.
+         * @param callable|null $skip_row Optional callback fn( $table, $row ): bool —
+         *                                return true to leave a row untouched. Used to
+         *                                protect siteurl/home from being rewritten
+         *                                mid-run (they flip LAST, see Go_Live).
          * @return array { cursor, complete: bool, replaced: int, error: string|null }
          */
-        public static function replace_tick($cursor, $map)
+        public static function replace_tick( $cursor, $map, $tables = null, $skip_row = null )
         {
                 global $wpdb;
 
-                if (empty($cursor)) {
+                if ( empty( $cursor ) ) {
                         $cursor = array(
-                                'tables' => HostWPIO_FM_Db_Importer::temp_tables(),
+                                'tables' => null !== $tables ? array_values( (array) $tables ) : HostWPIO_FM_Db_Importer::temp_tables(),
                                 'table_index' => 0,
                                 'pk' => null,
                                 'last_pk' => null,
@@ -299,6 +307,11 @@ class HostWPIO_FM_Replacer
                                 $nopk_updates = array(); // For no-PK tables: fall back to individual updates.
 
                                 foreach ($rows as $row) {
+                                        // Optional row-level opt-out (used by Go Live to
+                                        // protect siteurl/home; see the method docblock).
+                                        if (is_callable($skip_row) && $skip_row($table, $row)) {
+                                                continue;
+                                        }
                                         $updates = array();
                                         foreach ($cursor['cols'] as $col) {
                                                 $value = isset($row[$col]) ? $row[$col] : null;

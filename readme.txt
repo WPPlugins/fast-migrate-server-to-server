@@ -2,9 +2,9 @@
 Contributors: hostwp.io
 Tags: migration, migrate, clone, backup, wordpress migration
 Requires at least: 6.2
-Tested up to: 7.0
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -47,6 +47,7 @@ FastMigrate is what we built for ourselves — **now free for everyone. Works be
 * **True full-site clone** - database (including custom tables), all plugins, themes, uploads, and root files (.htaccess excluded by default for safety).
 * **Safe by default** - wp-config.php itself, WordPress core files, .git, and vendor/node_modules are never touched on the destination.
 * **Automatic URL & path rewriting** - including serialized PHP data and page-builder JSON.
+* **Take this website live** - one-click search & replace of the temporary URL for your live domain after migrating, with a dry run first that shows per-table change counts (also available anytime from the plugin page).
 * **One-click Rollback** - previous site kept safely aside until confirmation; nothing deleted until then.
 * **HMAC-signed transfers** - backups are never publicly downloadable; keys expire after 24 hours or can be revoked manually.
 * **Exclusions** - skip heavy folders, specific root files, or database tables.
@@ -115,6 +116,21 @@ FastMigrate does not collect, store, or transmit any personal data to external s
 
 For full details, see the plugin source code - it's 100% open source (GPLv2+).
 
+== Changelog ==
+
+= 1.0.2 (Aug 18, 2026) =
+
+Added:
+* "Take this website live": search & replace the temporary URL for your live domain right after a migration.
+* Settings link on the Plugins screen for quick access to the FastMigrate page.
+
+Improved:
+* "Tested up to" value updated to 7.1.
+* Two-column layout for the "Why it's fast" and "Good to know" cards; wider sidebar for the new options.
+* Dry-run results now list every affected table with its row count (no more truncation).
+* Slow-transfer warning: if the migration crawls below ~512 KB/s for a minute.
+* Pre-swap PHP check now pauses with a clear warning when migrated plugins/themes require a newer PHP than the destination runs.
+
 = 1.0.1 (Aug 04, 2026) =
 
 Fixed:
@@ -136,4 +152,3 @@ Added:
 * WP-CLI output is now translatable via the plugin's text domain.
 
 = 1.0.0 (Jul 30, 2026) =
-* Initial release.

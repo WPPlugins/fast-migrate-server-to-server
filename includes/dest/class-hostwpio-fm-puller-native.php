@@ -589,6 +589,42 @@ class HostWPIO_FM_Puller_Native
                                 if ($started > $size * 0.3) {
                                         continue; // Too far along; not worth restarting as segments.
                                 }
+
+                                // RANGE PROBE: before spending any effort splitting
+                                // this big file, verify the source actually honors
+                                // HTTP Range requests. A source that ignores Range
+                                // would return the FULL file for every segment —
+                                // catastrophic bandwidth waste and a stalled tail.
+                                // Probe once per file and remember the result.
+                                if (empty($cursor['range_probed'][$i])) {
+                                        $cursor['range_probed'][$i] = true;
+                                        $range_ok = self::probe_range_support($curl, $key, $transport, $manifest['job_id'], $archive['name']);
+                                        if ($range_ok) {
+                                                $cursor['range_ok'][$i] = true;
+                                        } else {
+                                                // Range ignored — never split this file.
+                                                // Mark no_range so the normal spawn loop
+                                                // downloads it whole in one shot.
+                                                $cursor['no_range'][$i] = true;
+                                                $cursor['no_segment'][$i] = true;
+                                                if (empty($cursor['no_range_logged'][$i]) || (time() - (int) $cursor['no_range_logged'][$i]) > 60) {
+                                                        $cursor['no_range_logged'][$i] = time();
+                                                        HostWPIO_FM_Logger::log(
+                                                                $job_dir,
+                                                                'warn',
+                                                                sprintf(
+                                                                        'Source does not honor HTTP Range requests for %1$s — downloading it whole instead of splitting into segments.',
+                                                                        $archive['name']
+                                                                )
+                                                        );
+                                                }
+                                                continue; // Skip splitting; whole-file path handles it.
+                                        }
+                                } elseif (empty($cursor['range_ok'][$i])) {
+                                        // Already probed and Range is not supported.
+                                        continue;
+                                }
+
                                 // Kill the single-stream proc for this archive if running.
                                 if (isset($cursor['procs'][$i])) {
                                         HostWPIO_FM_Prober::run('kill ' . escapeshellarg((string) $cursor['procs'][$i]) . ' 2>/dev/null', 2);
@@ -820,33 +856,43 @@ class HostWPIO_FM_Puller_Native
                 //
                 // Segments take priority over .part, never both, to avoid
                 // double-counting data during step 3c's reassembly.
+                // Each archive is capped at its manifest byte count so a
+                // Range-ignoring source or leftover chunk sidecars can never
+                // push the counter past 100%.
+                // Keep the owner lock's heartbeat alive through the spawn/reap
+                // work above so no second worker can reclaim the job mid-pull.
+                HostWPIO_FM_State::touch_current_lock();
                 $live = 0;
                 foreach ($archives as $idx => $archive) {
+                        $max = (int) $archive['bytes'];
                         $final = $dl_dir . '/' . str_replace('/', '__', $archive['name']);
                         if (file_exists($final . '.extracted')) {
-                                $live += (int) $archive['bytes'];
+                                $live += $max;
                         } elseif (file_exists($final)) {
-                                $live += filesize($final);
+                                $live += min(filesize($final), $max);
                         } elseif (!empty($cursor['segments'][$idx])) {
+                                $this_bytes = 0;
                                 foreach ($cursor['segments'][$idx] as $seg) {
                                         if (file_exists($seg['path'])) {
-                                                $live += filesize($seg['path']);
+                                                $this_bytes += filesize($seg['path']);
                                         }
                                         // Count a segment's own in-flight batch of chunk
                                         // sidecars too, so a tail-accelerated file's speed
                                         // reads smoothly.
-                                        $live += self::sum_chunk_sidecars($seg['path']);
+                                        $this_bytes += self::sum_chunk_sidecars($seg['path']);
                                 }
+                                $live += min($this_bytes, $max);
                         } elseif (file_exists($final . '.part.reassembling')) {
                                 // Reassembly in progress: count the temp file so
                                 // progress doesn't dip during the brief window
                                 // between segment deletion and .part rename.
-                                $live += filesize($final . '.part.reassembling');
+                                $live += min(filesize($final . '.part.reassembling'), $max);
                         } elseif (file_exists($final . '.part')) {
-                                $live += filesize($final . '.part');
+                                $this_bytes = filesize($final . '.part');
                                 // Count every in-progress .chunkN sidecar's current
                                 // size too, so progress reads smoothly during a batch.
-                                $live += self::sum_chunk_sidecars($final . '.part');
+                                $this_bytes += self::sum_chunk_sidecars($final . '.part');
+                                $live += min($this_bytes, $max);
                         }
                 }
                 @file_put_contents( // phpcs:ignore
@@ -1028,6 +1074,53 @@ class HostWPIO_FM_Puller_Native
 
                 $pid = trim((string) HostWPIO_FM_Prober::run($cmd, 5));
                 return ($pid && ctype_digit($pid)) ? (int) $pid : null;
+        }
+
+        /**
+         * Probe whether the source honors HTTP Range requests for a given
+         * archive, WITHOUT downloading the whole file.
+         *
+         * Some sources/proxies ignore the Range header and respond with the
+         * full file (200) instead of a partial (206). Splitting such a file
+         * into byte-range segments is catastrophic: every segment re-downloads
+         * the ENTIRE file, wasting huge bandwidth and stalling the tail. This
+         * probe requests a single 1-byte range with a tight max-filesize, so a
+         * Range-ignoring source is detected immediately (curl aborts after a
+         * few KB of the full response) instead of after multiple full-file
+         * downloads.
+         *
+         * @param string      $curl      Curl binary path.
+         * @param array       $key       Key payload.
+         * @param string|null $transport rest|ajax.
+         * @param string      $job_id    Source job id.
+         * @param string      $file      Manifest file name.
+         * @return bool True if the source returned 206 (Range honored).
+         */
+        private static function probe_range_support($curl, $key, $transport, $job_id, $file)
+        {
+                $base = untrailingslashit($key['u']);
+                $args = HostWPIO_FM_Remote::cache_bust(array('job' => $job_id, 'file' => $file));
+                $headers = HostWPIO_FM_Keys::sign_request($key, 'GET', '/download', HostWPIO_FM_Remote::canonical_query($args));
+                $ajax_url = !empty($key['ajax_url']) ? $key['ajax_url'] : '';
+                $url = ('ajax' === $transport)
+                        ? add_query_arg(array_merge(array('action' => 'hostwpio_fm_api', 'route' => 'download'), array_map('rawurlencode', $args)), $ajax_url)
+                        : add_query_arg(array_map('rawurlencode', $args), $base . '/wp-json/hostwpio-fm/v1/download');
+
+                // Request bytes 0-0 (1 byte). If the source honors Range it
+                // returns HTTP 206 with ~1 byte; if it ignores Range it returns
+                // 200 with the full file — but --max-filesize 2048 makes curl
+                // abort after ~2KB, so we never download the whole thing.
+                $header_flags = '';
+                foreach ($headers as $hk => $hv) {
+                        $header_flags .= ' -H ' . escapeshellarg($hk . ': ' . $hv);
+                }
+                $cmd = escapeshellarg($curl)
+                        . ' -sS --http1.1 -r 0-0 --max-filesize 2048 --max-time 8'
+                        . ' -o /dev/null -w "%{http_code}"'
+                        . $header_flags
+                        . ' ' . escapeshellarg($url);
+                $code = trim((string) HostWPIO_FM_Prober::run($cmd, 12));
+                return '206' === $code;
         }
 
         /**

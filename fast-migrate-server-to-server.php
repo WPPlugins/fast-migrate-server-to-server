@@ -3,7 +3,7 @@
  * Plugin Name:       FastMigrate – Direct Server-to-Server Site Transfer
  * Plugin URI:        https://hostwp.io/fast-migrate-wordpress-server-to-server/
  * Description:       Move a WordPress site in minutes, not hours. Generate a key on the source, paste it on the destination, and your whole site transfers server-to-server — no zip files, no FTP, no manual downloads or uploads.
- * Version:           1.0.1
+ * Version:           1.0.2
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            HostWP.io
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'HOSTWPIO_FM_VERSION', '1.0.0' );
+define( 'HOSTWPIO_FM_VERSION', '1.0.2' );
 define( 'HOSTWPIO_FM_FILE', __FILE__ );
 define( 'HOSTWPIO_FM_DIR', plugin_dir_path( __FILE__ ) );
 define( 'HOSTWPIO_FM_URL', plugin_dir_url( __FILE__ ) );
@@ -42,7 +42,14 @@ define( 'HOSTWPIO_FM_ADMIN_SLUG', 'fast-migrate-server-to-server' );
 
 define( 'HOSTWPIO_FM_KEY_TTL', 24 * HOUR_IN_SECONDS );
 define( 'HOSTWPIO_FM_TICK_BUDGET', 12 );          // seconds of work per tick.
-define( 'HOSTWPIO_FM_LOCK_TTL', 15 );             // seconds before a lock is stale.
+// Lock TTL. Healthy ticks refresh it via touch_current_lock(), so this only
+// matters for genuinely CRASHED ticks — and a crashed tick should be reclaimed
+// within ~30s (not ~60s) so a stall never reads as a multi-minute freeze. Safe
+// because loopback/watchdog ticks now share the browser poll's 8s budget (see
+// HostWPIO_FM_Job_Runner::ajax_tick()), so a healthy tick never holds the lock
+// anywhere near this long.
+define( 'HOSTWPIO_FM_LOCK_TTL', 30 );             // seconds before a lock is stale. Healthy ticks touch the lock, so this is only a crash-recovery fallback.
+define( 'HOSTWPIO_FM_LOCK_GRACE', 60 );           // legacy alias retained for compatibility.
 // Watchdog re-kick threshold. Aggressive: loopback kicks now carry realistic
 // timeouts (1s / 3s) plus a 3s cron fallback, so a stalled tick is declared
 // much sooner without risking duplicate re-kicks on healthy hosts.
@@ -62,6 +69,18 @@ define( 'HOSTWPIO_FM_MAX_DOWNLOAD_CHUNK_BYTES', 128 * 1024 * 1024 ); // 128 MB p
 // byte-exact independently. Kept modest so a stuck/throttled connection is
 // discovered and replaced within a bounded number of chunks.
 define( 'HOSTWPIO_FM_CHUNKS_PER_CONNECTION', 6 );         // chunks per curl connection (was 4 — fewer TLS handovers).
+
+/*
+ * "Take this website live" (search & replace) tuning.
+ */
+// Below this transfer rate (bytes/sec) the UI surfaces a slow-host warning
+// once it has stayed slow for SLOW_WARN_AFTER seconds. ~512 KB/s sustained is
+// genuinely painful for a full-site transfer and almost always a host-side
+// CPU/bandwidth throttle — on either end, or the network path between them.
+define( 'HOSTWPIO_FM_SLOW_RATE_BPS', 512 * 1024 );
+define( 'HOSTWPIO_FM_SLOW_WARN_AFTER', 60 );      // seconds below the threshold before warning.
+define( 'HOSTWPIO_FM_SLOW_RECOVER_BPS', 1024 * 1024 ); // above this the "slow" timer resets.
+define( 'HOSTWPIO_FM_GO_LIVE_OPT_LIVE', 'hostwpio_fm_live' ); // option name storing the "site is live at <domain>" record.
 
 /**
  * Minimum requirements gate.
@@ -119,6 +138,7 @@ require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-replacer.php';
 require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-unzipper.php';
 require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-asset-rewriter.php';
 require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-swapper.php';
+require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-golive.php';
 require_once HOSTWPIO_FM_DIR . 'includes/dest/class-hostwpio-fm-migrate-job.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-plugin.php';
 

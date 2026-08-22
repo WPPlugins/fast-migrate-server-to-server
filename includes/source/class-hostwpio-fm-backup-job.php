@@ -287,6 +287,12 @@ class HostWPIO_FM_Backup_Job {
                         ? HostWPIO_FM_Enumerator::enumerate_root_tick( $job_dir, $enum['cursor'], $state['options']['exclusions'] )
                         : HostWPIO_FM_Enumerator::enumerate_tick( $job_dir, $comp, $enum['cursor'], $state['options']['exclusions'] );
 
+                // Keep the owner lock's heartbeat alive through enumeration so a
+                // loopback kick landing mid-batch can never reclaim the lock and
+                // start a duplicate concurrent enumeration tick (which would
+                // thrash the cursor and slow the backup).
+                HostWPIO_FM_State::touch_current_lock();
+
                 $enum['cursor']               = $result['cursor'];
                 $state['warnings']            = array_merge( $state['warnings'], $result['warnings'] );
                 $state['progress']['label']   = sprintf( 'Scanning files: %s (%s files found)', $comp, number_format_i18n( $result['count'] ) );
@@ -458,6 +464,7 @@ class HostWPIO_FM_Backup_Job {
                                 if ( empty( $state['last_heartbeat'] ) || ( time() - (int) $state['last_heartbeat'] ) >= 10 ) {
                                         HostWPIO_FM_Logger::log( $job_dir, 'info', 'Native dump in progress: ' . HostWPIO_FM_Helpers::human_bytes( $status['bytes'] ) . ' written…' );
                                         $state['last_heartbeat'] = time();
+                                        HostWPIO_FM_State::touch_current_lock();
                                 }
                                 return $state;
                         }
@@ -585,6 +592,11 @@ class HostWPIO_FM_Backup_Job {
 
                 $zip['cursor']     = $result['cursor'];
                 $state['warnings'] = array_merge( $state['warnings'], $result['warnings'] );
+
+                // Keep the owner lock's heartbeat alive through compression so a
+                // loopback kick landing mid-batch can never reclaim the lock and
+                // start a duplicate concurrent zip tick on the same component.
+                HostWPIO_FM_State::touch_current_lock();
 
                 // CRITICAL CHECK: If any files were skipped during zipping, we MUST
                 // alert the user — incomplete archives cause broken destination sites.

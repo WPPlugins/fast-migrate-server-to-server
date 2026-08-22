@@ -30,6 +30,7 @@ class HostWPIO_FM_Admin {
                 add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
                 add_filter( 'wp_auth_check_load', array( __CLASS__, 'suppress_core_session_popup' ), 10, 2 );
                 add_filter( 'plugin_row_meta', array( __CLASS__, 'plugin_row_meta' ), 10, 2 );
+                add_filter( 'plugin_action_links_' . HOSTWPIO_FM_BASENAME, array( __CLASS__, 'plugin_action_links' ) );
                 add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_plugins_screen_script' ) );
                 add_action( 'wp_ajax_hostwpio_fm_admin_start_backup', array( __CLASS__, 'ajax_start_backup' ) );
                 add_action( 'wp_ajax_hostwpio_fm_admin_start_migration', array( __CLASS__, 'ajax_start_migration' ) );
@@ -45,6 +46,9 @@ class HostWPIO_FM_Admin {
                 add_action( 'wp_ajax_hostwpio_fm_admin_list_root_items', array( __CLASS__, 'ajax_list_root_items' ) );
                 add_action( 'wp_ajax_hostwpio_fm_admin_host_profile', array( __CLASS__, 'ajax_host_profile' ) );
                 add_action( 'wp_ajax_hostwpio_fm_admin_download_log', array( __CLASS__, 'ajax_download_log' ) );
+                add_action( 'wp_ajax_hostwpio_fm_admin_go_live_preview', array( __CLASS__, 'ajax_go_live_preview' ) );
+                add_action( 'wp_ajax_hostwpio_fm_admin_go_live_start', array( __CLASS__, 'ajax_go_live_start' ) );
+                add_action( 'wp_ajax_hostwpio_fm_admin_go_live_reset', array( __CLASS__, 'ajax_go_live_reset' ) );
         }
 
         /**
@@ -199,6 +203,28 @@ class HostWPIO_FM_Admin {
                                                 '<strong>' . __( 'Click "Check Again" below to verify', 'fast-migrate-server-to-server' ) . '</strong>',
                                                 __( 'If nothing works, use Rollback below to restore your previous site.', 'fast-migrate-server-to-server' ),
                                         ),
+                                        // "Take this website live" panel.
+                                        'goLivePreview'     => __( 'Dry Run First', 'fast-migrate-server-to-server' ),
+                                        'goLivePreviewing'  => __( 'Dry run in progress…', 'fast-migrate-server-to-server' ),
+                                        'goLiveRun'         => __( 'Replace URLs Now', 'fast-migrate-server-to-server' ),
+                                        'goLiveRunningBtn'  => __( 'Replacing…', 'fast-migrate-server-to-server' ),
+                                        /* translators: 1: tables checked 2: total tables 3: URLs found so far */
+                                        'goLiveDryScan'     => __( 'Scanning… %1$s of %2$s tables checked (%3$s URLs found so far).', 'fast-migrate-server-to-server' ),
+                                        /* translators: 1: number of old URLs 2: number of tables */
+                                        'goLiveDryFound'    => __( '%1$s old URLs will be replaced in below %2$s tables:', 'fast-migrate-server-to-server' ),
+                                        'goLiveDryNone'     => __( 'No changes found — double-check the Find/Replace values (or this site may already use the target URL).', 'fast-migrate-server-to-server' ),
+                                        'goLiveConfirm'     => __( "FINAL STEP — take this website live?\n\nThis will replace every URL in the database with your live domain. Once it finishes, this site will only respond on that domain — so the VERY NEXT step is to point your domain's DNS to this server.\n\nProceed?", 'fast-migrate-server-to-server' ),
+                                        'goLiveRunning'     => __( 'Replacing URLs… the database updates run in the background. Keep this tab open.', 'fast-migrate-server-to-server' ),
+                                        /* translators: %s: live domain */
+                                        'goLiveDone'        => __( 'This site is now live at %s. Point your domain’s DNS to this server — when propagation finishes, your domain will serve this site.', 'fast-migrate-server-to-server' ),
+                                        /* translators: %s: error message */
+                                        'goLiveFailed'      => __( 'Go Live failed: %s. The migration is otherwise intact — you can fix the issue and try again.', 'fast-migrate-server-to-server' ),
+                                        'goLiveAgain'       => __( 'Run another search & replace', 'fast-migrate-server-to-server' ),
+                                        'goLiveBothRequired' => __( 'Both the "find" and "replace" values are required.', 'fast-migrate-server-to-server' ),
+                                        'goLiveNetError'    => __( 'Network error — please try again.', 'fast-migrate-server-to-server' ),
+                                        // Pre-swap PHP gate (incompatible migrated plugins/themes).
+                                        'phpGateForce'      => __( 'Migrate anyway (disable incompatible plugins)', 'fast-migrate-server-to-server' ),
+                                        'phpGateConfirm'    => __( "Continue with the migration?\n\nThe incompatible plugins will be migrated but left DISABLED (and the active theme switched to a compatible one if needed), so the site should load without a fatal error. You'll be able to re-enable them after raising this server's PHP version.\n\nProceed?", 'fast-migrate-server-to-server' ),
                                 ),
                         )
                 );
@@ -218,6 +244,23 @@ class HostWPIO_FM_Admin {
                         return false;
                 }
                 return $show;
+        }
+
+        /**
+         * Add a "Settings" link to this plugin's row on the Plugins screen,
+         * right beside Deactivate — the standard WordPress plugin-row pattern
+         * users expect. Opens the FastMigrate admin page.
+         *
+         * @param string[] $links Existing action links (Activate/Deactivate/etc).
+         * @return string[]
+         */
+        public static function plugin_action_links( $links ) {
+                $url = admin_url( 'admin.php?page=' . self::SLUG );
+                array_unshift(
+                        $links,
+                        '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'fast-migrate-server-to-server' ) . '</a>'
+                );
+                return $links;
         }
 
         /**
@@ -390,8 +433,33 @@ class HostWPIO_FM_Admin {
                 self::gate();
 
                 $job = HostWPIO_FM_State::get_active_job();
+
+                // Standalone search & replace (no migration job): the sidebar
+                // tool stays available and its background scan/replace is
+                // advanced here, persisted in a short-lived transient.
                 if ( ! $job ) {
-                        wp_send_json_success( array( 'job' => null ) );
+                        $gl = HostWPIO_FM_Go_Live::standalone_get();
+                        if ( $gl ) {
+                                if ( ! empty( $gl['dry_run']['status'] ) && 'running' === $gl['dry_run']['status'] ) {
+                                        HostWPIO_FM_Go_Live::dry_run_tick( $gl );
+                                }
+                                if ( ! empty( $gl['status'] ) && in_array( $gl['status'], array( 'queued', 'running' ), true ) ) {
+                                        // Bound the slice so a 3s poll never runs a
+                                        // full 45s replace in one request.
+                                        HostWPIO_FM_Helpers::tick_start();
+                                        HostWPIO_FM_Helpers::set_tick_budget( 4 );
+                                        HostWPIO_FM_Go_Live::advance( $gl );
+                                }
+                                HostWPIO_FM_Go_Live::standalone_set( $gl );
+                        }
+                        wp_send_json_success(
+                                array(
+                                        'job'              => null,
+                                        'go_live'          => $gl,
+                                        'go_live_defaults' => self::golive_defaults( null, null ),
+                                        'go_live_live'     => HostWPIO_FM_Go_Live::live_record(),
+                                )
+                        );
                 }
 
                 $state = HostWPIO_FM_State::read( $job['dir'] );
@@ -413,6 +481,14 @@ class HostWPIO_FM_Admin {
                         if ( is_array( $fresh ) ) {
                                 $state = $fresh;
                         }
+                }
+
+                // Advance a running Go Live dry run so a big database's preview
+                // always completes instead of dead-ending on a partial scan.
+                // Persisted here — the dry-run cursor lives in state.json.
+                if ( ! empty( $state['go_live']['dry_run']['status'] ) && 'running' === $state['go_live']['dry_run']['status'] ) {
+                        HostWPIO_FM_Go_Live::dry_run_tick( $state['go_live'] );
+                        HostWPIO_FM_State::write( $job['dir'], $state );
                 }
 
                                 // Source: the key is usable once backup reaches ready phase.
@@ -542,6 +618,12 @@ class HostWPIO_FM_Admin {
                                 // Diagnosis data (needs_attention phase only).
                                 'diagnosis'       => isset( $state['diagnosis'] ) ? $state['diagnosis'] : null,
                                 'diagnosis_url'   => isset( $state['diagnosis'] ) ? trailingslashit( wp_upload_dir()['baseurl'] ) . 'fast-migrate-diagnosis.html' : null,
+                                // "Take this website live": current record + defaults
+                                // the form pre-fills (this site's current URL vs the
+                                // source's original domain — editable by the user).
+                                'go_live'         => isset( $state['go_live'] ) ? $state['go_live'] : null,
+                                'go_live_defaults' => self::golive_defaults( $job, $state ),
+                                'go_live_live'    => HostWPIO_FM_Go_Live::live_record(),
                         ),
                 );
                 wp_send_json_success( $payload );
@@ -604,6 +686,199 @@ class HostWPIO_FM_Admin {
         }
 
         /**
+         * Resolve which go_live path applies: 'job' (a completed destination
+         * migration owns the record) or 'standalone' (sidebar tool with no job).
+         * A destination migration in an ACTIVE phase blocks standalone runs —
+         * rewriting the database mid-swap would race the migration.
+         *
+         * @return array { mode: string, job: array|null, state: array|null }
+         */
+        private static function golive_mode() {
+                $job   = HostWPIO_FM_State::get_active_job();
+                $state = null;
+                if ( $job && 'dest' === $job['role'] ) {
+                        $state = HostWPIO_FM_State::read( $job['dir'] );
+                        if ( $state && in_array( $state['phase'], array( 'awaiting_confirm', 'done' ), true ) ) {
+                                return array( 'mode' => 'job', 'job' => $job, 'state' => $state );
+                        }
+                        // A Go Live that errored stays on the job path so the
+                        // user can fix the strings and retry through the job.
+                        if ( $state && 'failed' === $state['phase'] && ! empty( $state['go_live']['status'] ) && 'error' === $state['go_live']['status'] ) {
+                                return array( 'mode' => 'job', 'job' => $job, 'state' => $state );
+                        }
+                        if ( $state && ! in_array( $state['phase'], HostWPIO_FM_Job_Runner::parked_phases(), true ) ) {
+                                return array( 'mode' => 'busy', 'job' => $job, 'state' => $state );
+                        }
+                }
+                return array( 'mode' => 'standalone', 'job' => $job, 'state' => $state );
+        }
+
+        /**
+         * Default Find/Replace values for the sidebar card — protocol-relative
+         * "//host" form (catches http and https in one pass). The "replace"
+         * side is auto-filled with the source's original domain only after a
+         * completed migration; otherwise it is left for the user to type.
+         *
+         * @param array|null $job   Active job record (or null).
+         * @param array|null $state Job state (or null).
+         * @return array { search: string, replace: string }
+         */
+        private static function golive_defaults( $job, $state ) {
+                $search_host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+                $search      = $search_host ? '//' . $search_host : home_url();
+                $replace     = '';
+                if ( $job && 'dest' === $job['role'] && $state && in_array( $state['phase'], array( 'awaiting_confirm', 'done' ), true ) ) {
+                        $src_home = isset( $state['manifest']['source']['home'] ) ? (string) $state['manifest']['source']['home'] : '';
+                        $src_host = $src_home ? (string) wp_parse_url( $src_home, PHP_URL_HOST ) : '';
+                        $replace  = $src_host ? '//' . $src_host : $src_home;
+                }
+                return array(
+                        'search'  => $search,
+                        'replace' => $replace,
+                );
+        }
+
+        /**
+         * "Take this website live": dry run — find how many rows/tables would
+         * change. Read-only; the scan is resumable and is advanced by
+         * ajax_status() polls until it completes.
+         */
+        public static function ajax_go_live_preview() {
+                self::gate(); // phpcs:ignore WordPress.Security.NonceVerification.Missing — verified via self::gate()
+
+                $search  = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                $replace = isset( $_POST['replace'] ) ? sanitize_text_field( wp_unslash( $_POST['replace'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+
+                $mode = self::golive_mode();
+                if ( 'busy' === $mode['mode'] ) {
+                        wp_send_json_error( array( 'message' => __( 'A migration is currently running — let it finish (or abort it) before running a search & replace.', 'fast-migrate-server-to-server' ) ) );
+                }
+
+                if ( 'job' === $mode['mode'] ) {
+                        if ( ! isset( $mode['state']['go_live'] ) || ! is_array( $mode['state']['go_live'] ) ) {
+                                $mode['state']['go_live'] = array();
+                        }
+                        $dry = HostWPIO_FM_Go_Live::start_dry_run( $mode['state']['go_live'], $search, $replace );
+                        if ( is_wp_error( $dry ) ) {
+                                wp_send_json_error( array( 'message' => $dry->get_error_message() ) );
+                        }
+                        HostWPIO_FM_State::write( $mode['job']['dir'], $mode['state'] );
+                        wp_send_json_success( array( 'dry_run' => $dry ) );
+                }
+
+                $gl = HostWPIO_FM_Go_Live::standalone_get();
+                if ( ! is_array( $gl ) ) {
+                        $gl = array();
+                }
+                $dry = HostWPIO_FM_Go_Live::start_dry_run( $gl, $search, $replace );
+                if ( is_wp_error( $dry ) ) {
+                        wp_send_json_error( array( 'message' => $dry->get_error_message() ) );
+                }
+                HostWPIO_FM_Go_Live::standalone_set( $gl );
+                wp_send_json_success( array( 'dry_run' => $dry, 'go_live' => $gl ) );
+        }
+
+        /**
+         * "Take this website live": kick off the real search & replace.
+         */
+        public static function ajax_go_live_start() {
+                self::gate(); // phpcs:ignore WordPress.Security.NonceVerification.Missing — verified via self::gate()
+
+                $search  = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                $replace = isset( $_POST['replace'] ) ? sanitize_text_field( wp_unslash( $_POST['replace'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+
+                $mode = self::golive_mode();
+                if ( 'busy' === $mode['mode'] ) {
+                        wp_send_json_error( array( 'message' => __( 'A migration is currently running — let it finish (or abort it) before running a search & replace.', 'fast-migrate-server-to-server' ) ) );
+                }
+
+                if ( 'job' === $mode['mode'] ) {
+                        $result = HostWPIO_FM_Migrate_Job::start_go_live( $search, $replace );
+                        if ( is_wp_error( $result ) ) {
+                                wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+                        }
+
+                        // Drain the go_live ticks synchronously (same pattern as the
+                        // Rollback button) so a small/mid-site replace COMPLETES in
+                        // this request and the UI gets the final state + redirect
+                        // immediately — instead of depending on later polls, which
+                        // die the moment the URL flip makes the temporary-URL
+                        // admin-ajax redirect to the new domain. Hold the lock so
+                        // the watchdog can't tick the same go_live concurrently.
+                        $token = HostWPIO_FM_State::acquire_lock();
+                        if ( $token ) {
+                                HostWPIO_FM_Helpers::tick_start();
+                                HostWPIO_FM_Helpers::set_tick_budget( 20 );
+                                $state = HostWPIO_FM_State::read( $mode['job']['dir'] );
+                                do {
+                                        $state = HostWPIO_FM_Migrate_Job::tick( $mode['job']['dir'], $state );
+                                        HostWPIO_FM_State::write( $mode['job']['dir'], $state );
+                                } while ( 'go_live' === $state['phase'] && HostWPIO_FM_Helpers::have_time( 1.0 ) );
+                                HostWPIO_FM_State::release_lock( $token );
+
+                                wp_send_json_success(
+                                        array(
+                                                'go_live'          => isset( $state['go_live'] ) ? $state['go_live'] : null,
+                                                'go_live_live'     => HostWPIO_FM_Go_Live::live_record(),
+                                                'go_live_defaults' => self::golive_defaults( $mode['job'], $state ),
+                                        )
+                                );
+                        }
+                        wp_send_json_success();
+                }
+
+                // Standalone: no job — persist the record and start replacing.
+                if ( $search === trim( (string) $replace ) ) {
+                        wp_send_json_error( array( 'message' => __( 'The "find" and "replace" values are identical — there is nothing to change.', 'fast-migrate-server-to-server' ) ) );
+                }
+                if ( '' === trim( (string) $search ) || '' === trim( (string) $replace ) ) {
+                        wp_send_json_error( array( 'message' => __( 'Both the "find" and "replace" values are required.', 'fast-migrate-server-to-server' ) ) );
+                }
+
+                $gl = array(
+                        'search'     => $search,
+                        'replace'    => $replace,
+                        'status'     => 'queued',
+                        'tables'     => array(),
+                        'index'      => 0,
+                        'replaced'   => 0,
+                        'php_cursor' => array(),
+                        'error'      => null,
+                        'label'      => __( 'Replacing URLs…', 'fast-migrate-server-to-server' ),
+                        'started'    => time(),
+                        'finished'   => null,
+                );
+                // Drain to completion (or until the budget runs out) so the final
+                // state is returned here, not from a later poll that may fail once
+                // the site URL has flipped.
+                HostWPIO_FM_Helpers::tick_start();
+                HostWPIO_FM_Helpers::set_tick_budget( 20 );
+                while ( in_array( $gl['status'], array( 'queued', 'running' ), true ) && HostWPIO_FM_Helpers::have_time( 1.0 ) ) {
+                        HostWPIO_FM_Go_Live::advance( $gl );
+                }
+                HostWPIO_FM_Go_Live::standalone_set( $gl );
+                wp_send_json_success(
+                        array(
+                                'go_live'          => $gl,
+                                'go_live_live'     => HostWPIO_FM_Go_Live::live_record(),
+                                'go_live_defaults' => self::golive_defaults( null, null ),
+                        )
+                );
+        }
+
+        /**
+         * Start a fresh search & replace after a completed standalone run.
+         */
+        public static function ajax_go_live_reset() {
+                self::gate();
+
+                // Only clears the standalone (no-job) record. A migration-job
+                // go_live is reset through the existing job reset flow.
+                HostWPIO_FM_Go_Live::standalone_clear();
+                wp_send_json_success();
+        }
+
+        /**
          * Job actions: confirm / abort / rollback.
          */
         public static function ajax_job_action() {
@@ -617,7 +892,7 @@ class HostWPIO_FM_Admin {
                         $job = HostWPIO_FM_State::get_active_job();
                         if ( $job && 'dest' === $job['role'] ) {
                                 $state = HostWPIO_FM_State::read( $job['dir'] );
-                                if ( $state && in_array( $state['phase'], array( 'swap', 'finalize', 'awaiting_confirm', 'purge', 'done' ), true ) ) {
+                                if ( $state && in_array( $state['phase'], array( 'swap', 'finalize', 'awaiting_confirm', 'purge', 'done', 'live' ), true ) ) {
                                         wp_send_json_error( array( 'message' => __( 'Too late to abort — use Rollback instead.', 'fast-migrate-server-to-server' ) ) );
                                 }
                                 if ( $state ) {
@@ -659,6 +934,20 @@ class HostWPIO_FM_Admin {
                                 wp_send_json_error( array( 'message' => __( 'No rollback data is available.', 'fast-migrate-server-to-server' ) ) );
                         }
 
+                        // Hold the job lock for the whole synchronous rollback so
+                        // the watchdog cron (which ticks the 'rollback' phase every
+                        // 10s) can never process the SAME rollback steps in
+                        // parallel — two concurrent DROP/RENAME passes on the same
+                        // tables are exactly what produces a spurious "Rollback
+                        // RENAME failed" that halts the restore and leaves the
+                        // file cleanup (steps 2-5) unrun.
+                        $token = HostWPIO_FM_State::acquire_lock();
+                        if ( ! $token ) {
+                                // The watchdog is mid-tick — the next status poll
+                                // drives the rollback through the normal lock path.
+                                wp_send_json_success( array( 'stillWorking' => true ) );
+                        }
+
                         HostWPIO_FM_Helpers::tick_start();
                         HostWPIO_FM_Helpers::set_tick_budget( 20 );
 
@@ -671,6 +960,8 @@ class HostWPIO_FM_Admin {
                                 $state = HostWPIO_FM_Migrate_Job::tick( $job['dir'], $state );
                                 HostWPIO_FM_State::write( $job['dir'], $state );
                         } while ( 'rollback' === $state['phase'] && HostWPIO_FM_Helpers::have_time( 1.0 ) );
+
+                        HostWPIO_FM_State::release_lock( $token );
 
                         if ( 'rollback' === $state['phase'] ) {
                                 // Extremely large site on a slow host: 20 budgeted
@@ -705,7 +996,7 @@ class HostWPIO_FM_Admin {
                         // (rollback_cursor step 4). Before that, a mid-restore reset
                         // could leave the site half-old/half-new.
                         $rollback_restore_done = isset( $state['rollback_cursor']['step'] ) && 4 === (int) $state['rollback_cursor']['step'];
-                        $safe_phases           = array( 'done', 'failed', 'rollback_done', 'ready', 'needs_attention' );
+                        $safe_phases           = array( 'done', 'failed', 'rollback_done', 'ready', 'needs_attention', 'live', 'php_gate_blocked' );
                         if ( $state && 'rollback' === $state['phase'] && $rollback_restore_done ) {
                                 $safe_phases[] = 'rollback';
                         }
@@ -739,6 +1030,7 @@ class HostWPIO_FM_Admin {
                 delete_option( HostWPIO_FM_State::OPT_LOCK );
                 delete_transient( 'hostwpio_fm_live_prev' );
                 delete_transient( 'hostwpio_fm_disk_estimate' );
+                HostWPIO_FM_Go_Live::clear_live_record();
 
                 wp_send_json_success();
         }

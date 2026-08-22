@@ -36,7 +36,7 @@ class HostWPIO_FM_Job_Runner {
          * @return string[]
          */
         public static function parked_phases() {
-                return array( 'done', 'failed', 'ready', 'awaiting_confirm', 'needs_attention', 'rollback_done' );
+                return array( 'done', 'failed', 'ready', 'awaiting_confirm', 'needs_attention', 'rollback_done', 'live', 'php_gate_blocked' );
         }
 
         /**
@@ -126,11 +126,19 @@ class HostWPIO_FM_Job_Runner {
 
         /**
          * AJAX tick entry.
+         *
+         * Loopback/watchdog ticks get the SAME short budget as browser-poll
+         * ticks (8s). Without this, a background tick runs up to the default
+         * 45s budget and holds the job lock for that whole time — every other
+         * tick attempt (the browser poll, the watchdog, other loopbacks) then
+         * fails to acquire the lock and the UI shows a multi-second "Server is
+         * busy" gap for every cycle, which users read as a stalled migration.
          */
         public static function ajax_tick() {
                 if ( ! self::valid_tick_token() ) {
                         wp_die( '', '', array( 'response' => 403 ) );
                 }
+                HostWPIO_FM_Helpers::set_tick_budget( 8 );
                 self::run_tick();
                 wp_die( 'ok' );
         }
@@ -156,6 +164,10 @@ class HostWPIO_FM_Job_Runner {
                         return;
                 }
                 if ( ( time() - (int) $state['last_tick'] ) > HOSTWPIO_FM_STALE_TICK ) {
+                        // Same 8s cap as loopback ticks (see ajax_tick()): the
+                        // watchdog must never hog the job lock for the full default
+                        // budget, or the browser poll stalls waiting for it.
+                        HostWPIO_FM_Helpers::set_tick_budget( 8 );
                         self::run_tick();
                 }
         }

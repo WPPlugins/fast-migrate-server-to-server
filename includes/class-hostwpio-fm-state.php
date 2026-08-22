@@ -101,6 +101,14 @@ class HostWPIO_FM_State {
          * are read-then-write and racy; this is the same trick WP core uses for
          * the update lock.) Stale locks (older than TTL) are deleted first.
          *
+         * This is the simple, proven age-based TTL lock (the same one shipped
+         * in the wp.org 1.0.1 release). Long-running ticks refresh their lock
+         * via touch_current_lock() so the TTL is never actually reached for a
+         * healthy, slow tick — but a genuinely crashed tick is reclaimed after
+         * HOSTWPIO_FM_LOCK_TTL seconds. Using a single, well-tested lock keeps
+         * the source AND destination ticks driving forward quickly on every
+         * host, which a more complex heartbeat lock was found to slow down.
+         *
          * @return string|false Lock token or false.
          */
         public static function acquire_lock() {
@@ -139,9 +147,11 @@ class HostWPIO_FM_State {
         }
 
         /**
-         * Refresh lock timestamp using the current tick's token.
-         * Call this between long-running steps to prevent the lock
-         * from expiring mid-tick.
+         * Refresh the lock's timestamp using the current tick's token.
+         * Call this between long-running steps (native transfers, extract,
+         * replace, swap, source enumeration/compression) to prove the owner
+         * is still alive — a fresh timestamp keeps the TTL from expiring on a
+         * healthy, slow tick, while a crashed tick is reclaimed after the TTL.
          */
         public static function touch_current_lock() {
                 if ( self::$current_token ) {

@@ -92,6 +92,12 @@ class HostWPIO_FM_CLI {
          *   positive on a single test request) and go straight to the real
          *   handshake. Does not skip any other safety check.
          *
+         * [--force-php-gate]
+         * : If migrated plugins/themes require a newer PHP version than this
+         *   server runs, continue anyway with the incompatible plugins disabled
+         *   (and the active theme switched to a compatible one if needed) instead
+         *   of pausing for a decision.
+         *
          * [--yes]
          * : Skip the destructive-operation confirmation.
          *
@@ -105,7 +111,30 @@ class HostWPIO_FM_CLI {
                 if ( is_wp_error( $result ) ) {
                         WP_CLI::error( $result->get_error_message() );
                 }
+
+                // Opt out of the PHP-gate pause up front (the swap will disable
+                // incompatible plugins instead of waiting for a decision).
+                if ( ! empty( $assoc_args['force-php-gate'] ) ) {
+                        $job = HostWPIO_FM_State::get_active_job();
+                        $state = $job ? HostWPIO_FM_State::read( $job['dir'] ) : null;
+                        if ( $state ) {
+                                $state['php_gate_force'] = true;
+                                HostWPIO_FM_State::write( $job['dir'], $state );
+                                WP_CLI::warning( __( '--force-php-gate: incompatible plugins will be disabled on the destination.', 'fast-migrate-server-to-server' ) );
+                        }
+                }
+
                 $this->drive( 'awaiting_confirm' );
+
+                // drive() also stops on a PHP-gate pause — surface it instead of
+                // claiming the migration completed.
+                $job = HostWPIO_FM_State::get_active_job();
+                $state = $job ? HostWPIO_FM_State::read( $job['dir'] ) : null;
+                if ( $state && 'php_gate_blocked' === $state['phase'] ) {
+                        WP_CLI::warning( isset( $state['progress']['label'] ) ? $state['progress']['label'] : '' );
+                        WP_CLI::error( __( 'Migration paused on the PHP gate. Raise this server’s PHP version (at least to the source’s) and re-run, or re-run with --force-php-gate to continue with the incompatible plugins disabled.', 'fast-migrate-server-to-server' ) );
+                }
+
                 WP_CLI::success( __( 'Migration complete. Verify the site, then run: wp hostwpio-fm confirm  (keeps rollback data until you do).', 'fast-migrate-server-to-server' ) );
         }
 

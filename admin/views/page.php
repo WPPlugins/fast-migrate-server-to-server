@@ -42,6 +42,11 @@ if ( ! defined( 'ABSPATH' ) ) {
                 <span id="hostwpio-fm-htaccess-status-text"></span>
         </div>
 
+        <div id="hostwpio-fm-php-gate-notice" class="hostwpio-fm-htaccess-status hostwpio-fm-htaccess-status-danger" style="display:none">
+                <span class="dashicons dashicons-warning"></span>
+                <span id="hostwpio-fm-php-gate-notice-text"></span>
+        </div>
+
         <div id="hostwpio-fm-sticky-alert" class="hostwpio-fm-sticky-alert" style="display:none">
                 <span class="dashicons dashicons-warning"></span>
                 <span id="hostwpio-fm-sticky-alert-text"></span>
@@ -164,6 +169,7 @@ if ( ! defined( 'ABSPATH' ) ) {
                                 <p class="hostwpio-fm-actions">
                                         <button type="button" class="button button-primary hostwpio-fm-btn-highlight-ok" id="hostwpio-fm-btn-confirm" style="display:none"><?php esc_html_e( 'Site looks good — remove rollback data', 'fast-migrate-server-to-server' ); ?></button>
                                         <button type="button" class="button hostwpio-fm-btn-highlight-warn" id="hostwpio-fm-btn-rollback" style="display:none"><?php esc_html_e( 'Rollback', 'fast-migrate-server-to-server' ); ?></button>
+                                        <button type="button" class="button button-primary hostwpio-fm-btn-highlight-warn" id="hostwpio-fm-btn-force-gate" style="display:none"><?php esc_html_e( 'Migrate anyway (disable incompatible plugins)', 'fast-migrate-server-to-server' ); ?></button>
                                         <button type="button" class="button" id="hostwpio-fm-btn-abort" style="display:none"><?php esc_html_e( 'Abort migration', 'fast-migrate-server-to-server' ); ?></button>
                                         <button type="button" class="button" id="hostwpio-fm-btn-cancel-prep" style="display:none"><?php esc_html_e( 'Cancel preparation', 'fast-migrate-server-to-server' ); ?></button>
                                         <button type="button" class="button" id="hostwpio-fm-btn-revoke" style="display:none"><?php esc_html_e( 'Revoke key & delete backup', 'fast-migrate-server-to-server' ); ?></button>
@@ -309,9 +315,65 @@ if ( ! defined( 'ABSPATH' ) ) {
                                         <p><button type="button" class="button button-primary button-hero" id="hostwpio-fm-migrate"><?php esc_html_e( 'Start Migration', 'fast-migrate-server-to-server' ); ?></button></p>
                                 </div>
                         </div>
+
+                        <div class="hostwpio-fm-duo">
+                                <div class="hostwpio-fm-card hostwpio-fm-info-card">
+                                        <h3><span class="dashicons dashicons-performance"></span> <?php esc_html_e( 'Why it’s fast', 'fast-migrate-server-to-server' ); ?></h3>
+                                        <p>
+                                                <strong><?php esc_html_e( 'Your site transfers directly between the two servers at full data-center speed', 'fast-migrate-server-to-server' ); ?></strong>
+                                                <?php esc_html_e( '— your browser is never the bottleneck. The plugin probes each host and uses native acceleration (parallel streams, native database export) wherever the environment allows, with safe fallbacks everywhere else.', 'fast-migrate-server-to-server' ); ?>
+                                        </p>
+                                </div>
+
+                                <div class="hostwpio-fm-card hostwpio-fm-info-card">
+                                        <h3><span class="dashicons dashicons-info-outline"></span> <?php esc_html_e( 'Good to know', 'fast-migrate-server-to-server' ); ?></h3>
+                                        <p><?php esc_html_e( 'Closing this tab is safe — the job continues in the background. On restricted hosts, keeping it open speeds things up.', 'fast-migrate-server-to-server' ); ?></p>
+                                        <p><?php esc_html_e( 'Refreshing is safe too: your key reappears once preparation is ready.', 'fast-migrate-server-to-server' ); ?></p>
+                                </div>
+                        </div>
                 </div>
 
                 <aside class="hostwpio-fm-sidebar">
+                        <div id="hostwpio-fm-go-live" class="hostwpio-fm-card hostwpio-fm-info-card hostwpio-fm-go-live" style="display:none">
+                                <h3><span class="dashicons dashicons-migrate"></span> <?php esc_html_e( 'Search & Replace', 'fast-migrate-server-to-server' ); ?></h3>
+
+                                <div id="hostwpio-fm-golive-form">
+                                        <p>
+                                                <label for="hostwpio-fm-golive-search"><?php esc_html_e( 'Find', 'fast-migrate-server-to-server' ); ?></label>
+                                                <input type="text" id="hostwpio-fm-golive-search" class="widefat code" autocomplete="off" placeholder="//old.com" />
+                                        </p>
+                                        <p>
+                                                <label for="hostwpio-fm-golive-replace"><?php esc_html_e( 'Replace with', 'fast-migrate-server-to-server' ); ?></label>
+                                                <input type="text" id="hostwpio-fm-golive-replace" class="widefat code" autocomplete="off" placeholder="//new.com" />
+                                        </p>
+                                        <p class="description"><?php esc_html_e( 'Tip: "//old.com" → "//new.com" covers http & https.', 'fast-migrate-server-to-server' ); ?></p>
+                                        <p><button type="button" class="button" id="hostwpio-fm-golive-preview"><?php esc_html_e( 'Dry Run First', 'fast-migrate-server-to-server' ); ?></button></p>
+                                        <p class="description hostwpio-fm-golive-builder-tip">
+                                                <?php esc_html_e( 'Note: some page builders (e.g. Elementor) keep their own copy of URLs and have a built-in search & replace tool — run that too for builder data.', 'fast-migrate-server-to-server' ); ?>
+                                        </p>
+                                        <div id="hostwpio-fm-golive-preview-box" class="hostwpio-fm-golive-preview" style="display:none"></div>
+                                        <p id="hostwpio-fm-golive-run-wrap" style="display:none">
+                                                <button type="button" class="button button-primary hostwpio-fm-btn-highlight-warn" id="hostwpio-fm-golive-run"><?php esc_html_e( 'Replace URLs Now', 'fast-migrate-server-to-server' ); ?></button>
+                                        </p>
+                                </div>
+
+                                <div id="hostwpio-fm-golive-running" style="display:none">
+                                        <p class="description"><span class="hostwpio-fm-activity-dot"></span> <span id="hostwpio-fm-golive-running-label"></span></p>
+                                </div>
+
+                                <div id="hostwpio-fm-golive-done" style="display:none">
+                                        <p class="hostwpio-fm-golive-done-text" id="hostwpio-fm-golive-done-text"></p>
+                                        <p id="hostwpio-fm-golive-again-wrap" style="display:none">
+                                                <button type="button" class="button" id="hostwpio-fm-golive-again"><?php esc_html_e( 'Run another search & replace', 'fast-migrate-server-to-server' ); ?></button>
+                                        </p>
+                                </div>
+                        </div>
+
+                        <div id="hostwpio-fm-host-profile" class="hostwpio-fm-card hostwpio-fm-info-card" style="display:none">
+                                <h3><span class="dashicons dashicons-admin-site-alt3"></span> <?php esc_html_e( 'Hosting Environment', 'fast-migrate-server-to-server' ); ?></h3>
+                                <div id="hostwpio-fm-host-profile-body"></div>
+                        </div>
+
                         <div class="hostwpio-fm-card hostwpio-fm-info-card">
                                 <h3><span class="dashicons dashicons-controls-repeat"></span> <?php esc_html_e( 'How it works', 'fast-migrate-server-to-server' ); ?></h3>
                                 <ol>
@@ -332,25 +394,6 @@ if ( ! defined( 'ABSPATH' ) ) {
                                         <span class="dashicons dashicons-update-alt"></span>
                                         <?php esc_html_e( 'Fast sequential migration: the source prepares everything first, then the destination pulls and imports — reliable and predictable.', 'fast-migrate-server-to-server' ); ?>
                                 </p>
-                        </div>
-
-                        <div id="hostwpio-fm-host-profile" class="hostwpio-fm-card hostwpio-fm-info-card" style="display:none">
-                                <h3><span class="dashicons dashicons-admin-site-alt3"></span> <?php esc_html_e( 'Hosting Environment', 'fast-migrate-server-to-server' ); ?></h3>
-                                <div id="hostwpio-fm-host-profile-body"></div>
-                        </div>
-
-                        <div class="hostwpio-fm-card hostwpio-fm-info-card">
-                                <h3><span class="dashicons dashicons-performance"></span> <?php esc_html_e( 'Why it’s fast', 'fast-migrate-server-to-server' ); ?></h3>
-                                <p>
-                                        <strong><?php esc_html_e( 'Your site transfers directly between the two servers at full data-center speed', 'fast-migrate-server-to-server' ); ?></strong>
-                                        <?php esc_html_e( '— your browser is never the bottleneck. The plugin probes each host and uses native acceleration (parallel streams, native database export) wherever the environment allows, with safe fallbacks everywhere else.', 'fast-migrate-server-to-server' ); ?>
-                                </p>
-                        </div>
-
-                        <div class="hostwpio-fm-card hostwpio-fm-info-card">
-                                <h3><span class="dashicons dashicons-info-outline"></span> <?php esc_html_e( 'Good to know', 'fast-migrate-server-to-server' ); ?></h3>
-                                <p><?php esc_html_e( 'Closing this tab is safe — the job continues in the background. On restricted hosts, keeping it open speeds things up.', 'fast-migrate-server-to-server' ); ?></p>
-                                <p><?php esc_html_e( 'Refreshing is safe too: your key reappears once preparation is ready.', 'fast-migrate-server-to-server' ); ?></p>
                         </div>
                 </aside>
         </div>
