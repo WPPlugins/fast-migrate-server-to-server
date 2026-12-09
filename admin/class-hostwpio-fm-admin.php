@@ -367,17 +367,20 @@ class HostWPIO_FM_Admin {
                 // seen the WAF pre-flight error and explicitly chosen to proceed.
                 $skip_reachability_check = ! empty( $_POST['skip_reachability_check'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 
-                $result = HostWPIO_FM_Migrate_Job::create( $key, $insecure, $skip_reachability_check );
-                if ( is_wp_error( $result ) ) {
-                        wp_send_json_error(
-                                array(
-                                        'message' => $result->get_error_message(),
-                                        'code'    => $result->get_error_code(),
-                                )
-                        );
-                }
-                wp_send_json_success( $result );
-        }
+		$result = HostWPIO_FM_Migrate_Job::create( $key, $insecure, $skip_reachability_check );
+		if ( is_wp_error( $result ) ) {
+			$error_code = $result->get_error_code();
+			$guidance   = HostWPIO_FM_Migrate_Job::get_error_guidance( $error_code );
+			wp_send_json_error(
+				array(
+					'message'   => $result->get_error_message(),
+					'code'      => $error_code,
+					'guidance'  => $guidance,
+				)
+			);
+		}
+		wp_send_json_success( $result );
+	}
 
         /**
          * Cancel source backup preparation: delete all created data, revoke key.
@@ -618,16 +621,18 @@ class HostWPIO_FM_Admin {
                                 // Diagnosis data (needs_attention phase only).
                                 'diagnosis'       => isset( $state['diagnosis'] ) ? $state['diagnosis'] : null,
                                 'diagnosis_url'   => isset( $state['diagnosis'] ) ? trailingslashit( wp_upload_dir()['baseurl'] ) . 'fast-migrate-diagnosis.html' : null,
-                                // "Take this website live": current record + defaults
-                                // the form pre-fills (this site's current URL vs the
-                                // source's original domain — editable by the user).
-                                'go_live'         => isset( $state['go_live'] ) ? $state['go_live'] : null,
-                                'go_live_defaults' => self::golive_defaults( $job, $state ),
-                                'go_live_live'    => HostWPIO_FM_Go_Live::live_record(),
-                        ),
-                );
-                wp_send_json_success( $payload );
-        }
+				// "Take this website live": current record + defaults
+				// the form pre-fills (this site's current URL vs the
+				// source's original domain — editable by the user).
+				'go_live'         => isset( $state['go_live'] ) ? $state['go_live'] : null,
+				'go_live_defaults' => self::golive_defaults( $job, $state ),
+				'go_live_live'       => HostWPIO_FM_Go_Live::live_record(),
+				// Recovery guidance for errors (shown when an error has actionable steps).
+				'recovery_guidance' => isset( $state['recovery_guidance'] ) ? $state['recovery_guidance'] : null,
+			),
+		);
+		wp_send_json_success( $payload );
+	}
 
         /**
          * Host profile(s) for the UI card: this server always; the remote side

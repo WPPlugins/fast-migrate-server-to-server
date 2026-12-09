@@ -3,7 +3,7 @@
  * Plugin Name:       FastMigrate – Direct Server-to-Server Site Transfer
  * Plugin URI:        https://hostwp.io/fast-migrate-wordpress-server-to-server/
  * Description:       Move a WordPress site in minutes, not hours. Generate a key on the source, paste it on the destination, and your whole site transfers server-to-server — no zip files, no FTP, no manual downloads or uploads.
- * Version:           1.0.2
+ * Version:           1.0.3
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            HostWP.io
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         exit;
 }
 
-define( 'HOSTWPIO_FM_VERSION', '1.0.2' );
+define( 'HOSTWPIO_FM_VERSION', '1.0.3' );
 define( 'HOSTWPIO_FM_FILE', __FILE__ );
 define( 'HOSTWPIO_FM_DIR', plugin_dir_path( __FILE__ ) );
 define( 'HOSTWPIO_FM_URL', plugin_dir_url( __FILE__ ) );
@@ -121,6 +121,7 @@ require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-state.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-keys.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-remote.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-compat.php';
+require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-notifications.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-wpconfig-bridge.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-integrity.php';
 require_once HOSTWPIO_FM_DIR . 'includes/class-hostwpio-fm-job-runner.php';

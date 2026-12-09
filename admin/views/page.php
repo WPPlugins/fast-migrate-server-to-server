@@ -107,6 +107,18 @@ if ( ! defined( 'ABSPATH' ) ) {
                                 <div id="hostwpio-fm-job-errors" class="hostwpio-fm-errors"></div>
                                 <div id="hostwpio-fm-job-warnings" class="hostwpio-fm-warnings"></div>
 
+                                <!-- Recovery Guidance Panel: shown when an error has actionable fix steps -->
+                                <div id="hostwpio-fm-recovery" class="hostwpio-fm-recovery" style="display:none">
+                                	<div class="hostwpio-fm-recovery-header">
+                                		<span class="dashicons dashicons-info"></span>
+                                		<h3 id="hostwpio-fm-recovery-title"></h3>
+                                	</div>
+                                	<div class="hostwpio-fm-recovery-body">
+                                		<p><?php esc_html_e( 'Here\'s how to fix this:', 'fast-migrate-server-to-server' ); ?></p>
+                                		<ol id="hostwpio-fm-recovery-steps" class="hostwpio-fm-recovery-steps"></ol>
+                                	</div>
+                                </div>
+
                                 <!-- Diagnosis Panel: shown when site is broken after migration (needs_attention phase) -->
                                 <div id="hostwpio-fm-diagnosis" class="hostwpio-fm-diagnosis" style="display:none">
                                         <div class="hostwpio-fm-diagnosis-header">

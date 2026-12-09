@@ -484,6 +484,12 @@ class HostWPIO_FM_Migrate_Job
                 $state['compat'] = $compat;
                 $state['warnings'] = HostWPIO_FM_Helpers::append_warnings($state['warnings'], $compat['warnings']);
 
+                // Check for plugin conflicts.
+                $plugin_conflicts = HostWPIO_FM_Compat::check_plugin_conflicts();
+                if ( ! empty( $plugin_conflicts ) ) {
+                        $state['warnings'] = HostWPIO_FM_Helpers::append_warnings( $state['warnings'], $plugin_conflicts );
+                }
+
                 // Large-file disclaimer: when one or more archive parts are very
                 // large (>= 500 MB), transfer speed drops once only the big file(s)
                 // remain — a single file uses one connection. Surface this proactively
@@ -2620,17 +2626,23 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                         }
                 }
 
-                if ($tables_done && $dir_done) {
-                        $state['phase'] = 'done';
-                        $state['rollback_available'] = false;
-                        $state['progress']['label'] = __('All done. Welcome to your migrated site!', 'fast-migrate-server-to-server');
-                        HostWPIO_FM_Logger::log($job_dir, 'info', 'Rollback data purged. Job done.');
-                }
-                return $state;
-        }
+		if ($tables_done && $dir_done) {
+			$state['phase'] = 'done';
+			$state['rollback_available'] = false;
+			$state['progress']['label'] = __('All done. Welcome to your migrated site!', 'fast-migrate-server-to-server');
+			HostWPIO_FM_Logger::log($job_dir, 'info', 'Rollback data purged. Job done.');
 
-        /**
-         * Abort: clean temp tables + incoming dir; live site untouched (pre-swap).
+			// Notify admin of successful completion.
+			$job = HostWPIO_FM_State::get_active_job();
+			if ($job) {
+				HostWPIO_FM_Notifications::notify_completed($state, $job);
+			}
+		}
+		return $state;
+	}
+
+	/**
+	 * Abort: clean temp tables + incoming dir; live site untouched (pre-swap).
          *
          * @param string $job_dir Dir.
          * @param array  $state   State.
@@ -2650,20 +2662,26 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                                 $dir_done = false;
                         }
                 }
-                if ($tables_done && $dir_done) {
-                        // Tell source we gave up (best effort, secret may already be gone).
-                        if (!empty($state['key']['s'])) {
-                                self::remote($state)->request('POST', 'abort', array(), array());
-                        }
-                        $state['phase'] = 'failed';
-                        $state['progress']['label'] = __('Migration aborted. Your site was not modified.', 'fast-migrate-server-to-server');
-                        HostWPIO_FM_Logger::log($job_dir, 'info', 'Aborted by admin.');
-                }
-                return $state;
-        }
+		if ($tables_done && $dir_done) {
+			// Tell source we gave up (best effort, secret may already be gone).
+			if (!empty($state['key']['s'])) {
+				self::remote($state)->request('POST', 'abort', array(), array());
+			}
+			$state['phase'] = 'failed';
+			$state['progress']['label'] = __('Migration aborted. Your site was not modified.', 'fast-migrate-server-to-server');
+			HostWPIO_FM_Logger::log($job_dir, 'info', 'Aborted by admin.');
 
-        /**
-         * Rollback: restore pre-migration tables/dirs.
+			// Notify admin of abort.
+			$job = HostWPIO_FM_State::get_active_job();
+			if ($job) {
+				HostWPIO_FM_Notifications::notify_failed($state, $job);
+			}
+		}
+		return $state;
+	}
+
+	/**
+	 * Rollback: restore pre-migration tables/dirs.
          *
          * Step-by-step and resumable (see HostWPIO_FM_Swapper::rollback_tick())
          * so the progress bar can genuinely count DOWN — 100% → 80% → 60% →
@@ -2694,12 +2712,18 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                         $result = HostWPIO_FM_Swapper::rollback_tick($cursor);
                         $state['rollback_cursor'] = $result['cursor'];
 
-                        if ($result['error']) {
-                                $state['errors'][] = $result['error'];
-                                $state['phase'] = 'failed';
-                                HostWPIO_FM_Logger::log($job_dir, 'error', 'Rollback failed: ' . $result['error']);
-                                return $state;
-                        }
+			if ($result['error']) {
+				$state['errors'][] = $result['error'];
+				$state['phase'] = 'failed';
+				HostWPIO_FM_Logger::log($job_dir, 'error', 'Rollback failed: ' . $result['error']);
+
+				// Notify admin of rollback failure.
+				$job = HostWPIO_FM_State::get_active_job();
+				if ($job) {
+					HostWPIO_FM_Notifications::notify_failed($state, $job);
+				}
+				return $state;
+			}
 
                         if (!$result['complete']) {
                                 $done_steps = isset($result['cursor']['step']) ? (int) $result['cursor']['step'] : 0;
@@ -2825,8 +2849,97 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
                                 return new WP_Error('hostwpio_fm_bad_action', __('Unknown action.', 'fast-migrate-server-to-server'));
                 }
 
-                HostWPIO_FM_State::write($job['dir'], $state);
-                HostWPIO_FM_Job_Runner::kick($state);
-                return true;
-        }
+		HostWPIO_FM_State::write($job['dir'], $state);
+		HostWPIO_FM_Job_Runner::kick($state);
+		return true;
+	}
+
+	/**
+	 * Get actionable recovery guidance for an error code.
+	 *
+	 * @param string $error_code WP_Error code.
+	 * @return array|null { title: string, steps: string[] } or null if no guidance.
+	 */
+	public static function get_error_guidance( $error_code ) {
+		$guidance = array(
+			'hostwpio_fm_self' => array(
+				'title' => __( 'Self-Migration Detected', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'This key points to this very site.', 'fast-migrate-server-to-server' ),
+					__( 'Paste the key on the DESTINATION site instead.', 'fast-migrate-server-to-server' ),
+					__( 'The destination is where you want to migrate TO.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_busy' => array(
+				'title' => __( 'Another Migration Is Running', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'A previous migration is still active.', 'fast-migrate-server-to-server' ),
+					__( 'Click "Abort" to stop it, then try again.', 'fast-migrate-server-to-server' ),
+					__( 'Or click "Start Over" to begin fresh.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_fs' => array(
+				'title' => __( 'File System Error', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'Could not create required directories.', 'fast-migrate-server-to-server' ),
+					__( 'Check that wp-content is writable by the web server.', 'fast-migrate-server-to-server' ),
+					__( 'Contact your hosting provider if the issue persists.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_auth' => array(
+				'title' => __( 'Authentication Failed', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'The migration key was rejected by the source.', 'fast-migrate-server-to-server' ),
+					__( 'Generate a new key on the source site.', 'fast-migrate-server-to-server' ),
+					__( 'Make sure server clocks are accurate (check timezone settings).', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_remote' => array(
+				'title' => __( 'Could Not Reach Source Site', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'The source site is unreachable from this server.', 'fast-migrate-server-to-server' ),
+					__( 'Check that the source site URL is correct and accessible.', 'fast-migrate-server-to-server' ),
+					__( 'Verify no firewall is blocking outgoing connections.', 'fast-migrate-server-to-server' ),
+					__( 'If source is behind a VPN, ensure this server can reach it.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_disk' => array(
+				'title' => __( 'Insufficient Disk Space', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'Not enough free disk space to complete migration.', 'fast-migrate-server-to-server' ),
+					__( 'Free up disk space by deleting old backups or unused files.', 'fast-migrate-server-to-server' ),
+					__( 'Contact your hosting provider to increase disk quota.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_no_job' => array(
+				'title' => __( 'No Migration Found', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'No active migration job was found.', 'fast-migrate-server-to-server' ),
+					__( 'Start a new migration by pasting a key.', 'fast-migrate-server-to-server' ),
+				),
+			),
+			'hostwpio_fm_bad_phase' => array(
+				'title' => __( 'Action Not Available', 'fast-migrate-server-to-server' ),
+				'steps' => array(
+					__( 'This action is not available in the current migration phase.', 'fast-migrate-server-to-server' ),
+					__( 'Check the current status and available actions.', 'fast-migrate-server-to-server' ),
+				),
+			),
+		);
+
+		return isset( $guidance[ $error_code ] ) ? $guidance[ $error_code ] : null;
+	}
+
+	/**
+	 * Store recovery guidance in state for an error.
+	 *
+	 * @param array  $state      Job state (by reference).
+	 * @param string $error_code WP_Error code.
+	 */
+	private static function set_recovery_guidance( &$state, $error_code ) {
+		$guidance = self::get_error_guidance( $error_code );
+		if ( $guidance ) {
+			$state['recovery_guidance'] = $guidance;
+		}
+	}
 }

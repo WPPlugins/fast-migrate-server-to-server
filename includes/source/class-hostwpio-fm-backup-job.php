@@ -259,17 +259,23 @@ class HostWPIO_FM_Backup_Job {
                 if ( ! empty( $state['zip']['cursor'] ) ) {
                         HostWPIO_FM_Zipper_Native::kill( $state['zip']['cursor'] );
                 }
-                delete_option( 'hostwpio_fm_dest_connected' );
-                if ( HostWPIO_FM_Helpers::rm_rf_budgeted( $job_dir ) ) {
-                        HostWPIO_FM_Keys::revoke();
-                        HostWPIO_FM_State::clear_active_job();
-                        $state['phase']             = 'failed';
-                        $state['progress']['label'] = __( 'Preparation cancelled. All backup data was removed.', 'fast-migrate-server-to-server' );
-                } else {
-                        $state['progress']['label'] = __( 'Cancelling — removing backup data…', 'fast-migrate-server-to-server' );
-                }
-                return $state;
-        }
+		delete_option( 'hostwpio_fm_dest_connected' );
+		if ( HostWPIO_FM_Helpers::rm_rf_budgeted( $job_dir ) ) {
+			HostWPIO_FM_Keys::revoke();
+			HostWPIO_FM_State::clear_active_job();
+			$state['phase']             = 'failed';
+			$state['progress']['label'] = __( 'Preparation cancelled. All backup data was removed.', 'fast-migrate-server-to-server' );
+
+			// Notify admin of cancellation.
+			$job = HostWPIO_FM_State::get_active_job();
+			if ( $job ) {
+				HostWPIO_FM_Notifications::notify_failed( $state, $job );
+			}
+		} else {
+			$state['progress']['label'] = __( 'Cancelling — removing backup data…', 'fast-migrate-server-to-server' );
+		}
+		return $state;
+	}
 
         /**
          * Enumerate phase.
@@ -945,16 +951,22 @@ class HostWPIO_FM_Backup_Job {
          * @param array  $state   State.
          * @return array
          */
-        private static function tick_cleanup( $job_dir, $state ) {
-                if ( HostWPIO_FM_Helpers::rm_rf_budgeted( $job_dir ) ) {
-                        $state['phase']             = 'done';
-                        $state['progress']['label'] = __( 'Migration complete — backup files removed.', 'fast-migrate-server-to-server' );
-                        HostWPIO_FM_State::clear_active_job();
-                        HostWPIO_FM_Keys::revoke();
-                        // Archives just vanished from disk — the cached size estimate
-                        // would otherwise keep counting them for up to 10 more minutes.
-                        delete_transient( 'hostwpio_fm_disk_estimate' );
-                }
-                return $state;
-        }
+	private static function tick_cleanup( $job_dir, $state ) {
+		if ( HostWPIO_FM_Helpers::rm_rf_budgeted( $job_dir ) ) {
+			$state['phase']             = 'done';
+			$state['progress']['label'] = __( 'Migration complete — backup files removed.', 'fast-migrate-server-to-server' );
+			HostWPIO_FM_State::clear_active_job();
+			HostWPIO_FM_Keys::revoke();
+			// Archives just vanished from disk — the cached size estimate
+			// would otherwise keep counting them for up to 10 more minutes.
+			delete_transient( 'hostwpio_fm_disk_estimate' );
+
+			// Notify admin of successful completion.
+			$job = HostWPIO_FM_State::get_active_job();
+			if ( $job ) {
+				HostWPIO_FM_Notifications::notify_completed( $state, $job );
+			}
+		}
+		return $state;
+	}
 }

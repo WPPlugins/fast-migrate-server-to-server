@@ -131,37 +131,58 @@
                 } catch ( e ) {}
         } );
 
-        /* Destination: start migration */
-        function startMigration( key, skipReachabilityCheck ) {
-                var btn = $( 'hostwpio-fm-migrate' );
-                btn.disabled = true;
-                var payload = { key: key };
-                if ( skipReachabilityCheck ) {
-                        payload.skip_reachability_check = '1';
-                }
-                post( 'hostwpio_fm_admin_start_migration', payload )
-                        .then( function ( res ) {
-                                btn.disabled = false;
-                                if ( ! res.success ) {
-                                        var message = res.data && res.data.message ? res.data.message : 'Error';
-                                        // The pre-flight reachability check is a single test
-                                        // request and can occasionally be a false positive.
-                                        // Offer to skip straight to the real handshake — only
-                                        // for this specific error, after the user has seen
-                                        // the warning and explicitly chooses to proceed.
-                                        if ( res.data && 'hostwpio_fm_waf' === res.data.code ) {
-                                                if ( confirm( message + '\n\n' + HOSTWPIO_FM.i18n.wafTryAnyway ) ) {
-                                                        startMigration( key, true );
-                                                }
-                                                return;
-                                        }
-                                        alert( message );
-                                        return;
-                                }
-                                lastRole = 'dest';
-                                startPolling();
-                        } );
-        }
+	/* Destination: start migration */
+	function startMigration( key, skipReachabilityCheck ) {
+		var btn = $( 'hostwpio-fm-migrate' );
+		btn.disabled = true;
+		var payload = { key: key };
+		if ( skipReachabilityCheck ) {
+			payload.skip_reachability_check = '1';
+		}
+		post( 'hostwpio_fm_admin_start_migration', payload )
+			.then( function ( res ) {
+				btn.disabled = false;
+				if ( ! res.success ) {
+					var message = res.data && res.data.message ? res.data.message : 'Error';
+					// The pre-flight reachability check is a single test
+					// request and can occasionally be a false positive.
+					// Offer to skip straight to the real handshake — only
+					// for this specific error, after the user has seen
+					// the warning and explicitly chooses to proceed.
+					if ( res.data && 'hostwpio_fm_waf' === res.data.code ) {
+						if ( confirm( message + '\n\n' + HOSTWPIO_FM.i18n.wafTryAnyway ) ) {
+							startMigration( key, true );
+						}
+						return;
+					}
+					// Show recovery guidance if available.
+					if ( res.data && res.data.guidance && res.data.guidance.title && res.data.guidance.steps ) {
+						showGuidance( res.data.guidance );
+					}
+					alert( message );
+					return;
+				}
+				lastRole = 'dest';
+				startPolling();
+			} );
+	}
+
+	/* Show recovery guidance panel with error details. */
+	function showGuidance( guidance ) {
+		var recoveryBox = $( 'hostwpio-fm-recovery' );
+		if ( ! recoveryBox ) {
+			return;
+		}
+		$( 'hostwpio-fm-recovery-title' ).textContent = guidance.title;
+		var stepsEl = $( 'hostwpio-fm-recovery-steps' );
+		stepsEl.innerHTML = '';
+		guidance.steps.forEach( function ( step ) {
+			var li = document.createElement( 'li' );
+			li.textContent = step;
+			stepsEl.appendChild( li );
+		} );
+		recoveryBox.style.display = '';
+	}
 
         $( 'hostwpio-fm-migrate' ).addEventListener( 'click', function () {
                 var key = $( 'hostwpio-fm-key-input' ).value.trim();
@@ -552,13 +573,29 @@
                         speedBox.style.display = 'none';
                 }
 
-                var errs = $( 'hostwpio-fm-job-errors' );
-                errs.innerHTML = '';
-                ( job.errors || [] ).forEach( function ( e ) {
-                        var p = document.createElement( 'p' );
-                        p.textContent = e;
-                        errs.appendChild( p );
-                } );
+		var errs = $( 'hostwpio-fm-job-errors' );
+		errs.innerHTML = '';
+		( job.errors || [] ).forEach( function ( e ) {
+			var p = document.createElement( 'p' );
+			p.textContent = e;
+			errs.appendChild( p );
+		} );
+
+		/* Recovery guidance panel — shown when an error has actionable fix steps. */
+		var recoveryBox = $( 'hostwpio-fm-recovery' );
+		if ( job.recovery_guidance && job.recovery_guidance.title && job.recovery_guidance.steps ) {
+			$( 'hostwpio-fm-recovery-title' ).textContent = job.recovery_guidance.title;
+			var stepsEl = $( 'hostwpio-fm-recovery-steps' );
+			stepsEl.innerHTML = '';
+			job.recovery_guidance.steps.forEach( function ( step ) {
+				var li = document.createElement( 'li' );
+				li.textContent = step;
+				stepsEl.appendChild( li );
+			} );
+			recoveryBox.style.display = '';
+		} else {
+			recoveryBox.style.display = 'none';
+		}
 
                 var warns = $( 'hostwpio-fm-job-warnings' );
                 warns.innerHTML = '';

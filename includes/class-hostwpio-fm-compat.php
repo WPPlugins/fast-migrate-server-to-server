@@ -200,9 +200,46 @@ class HostWPIO_FM_Compat {
                         $warnings[] = __( 'cURL is unavailable; downloads will use a slower fallback transport.', 'fast-migrate-server-to-server' );
                 }
 
-                return array(
-                        'blockers' => $blockers,
-                        'warnings' => $warnings,
-                );
-        }
+		return array(
+			'blockers' => $blockers,
+			'warnings' => $warnings,
+		);
+	}
+
+	/**
+	 * Check for known problematic plugins that may interfere with migration.
+	 *
+	 * @return array List of warning messages for active conflicting plugins.
+	 */
+	public static function check_plugin_conflicts() {
+		if ( ! function_exists( 'get_option' ) ) {
+			return array();
+		}
+
+		$known_problematic = array(
+			'wordfence/wordfence.php'              => __( 'Wordfence Security — may block migration requests. Temporarily disable during migration.', 'fast-migrate-server-to-server' ),
+			'ithemes-security-pro/ithemes-security-pro.php' => __( 'iThemes Security — may interfere with migration. Temporarily disable.', 'fast-migrate-server-to-server' ),
+			'sucuri-scanner/sucuri.php'             => __( 'Sucuri Security — may block requests. Temporarily disable.', 'fast-migrate-server-to-server' ),
+			'wp-rocket/wp-rocket.php'               => __( 'WP Rocket — caching may interfere. Clear and disable cache during migration.', 'fast-migrate-server-to-server' ),
+			'w3-total-cache/w3-total-cache.php'     => __( 'W3 Total Cache — clear cache before migration.', 'fast-migrate-server-to-server' ),
+			'litespeed-cache/litespeed-cache.php'   => __( 'LiteSpeed Cache — clear cache before migration.', 'fast-migrate-server-to-server' ),
+			'autoptimize/autoptimize.php'           => __( 'Autoptimize — may cause issues. Temporarily disable.', 'fast-migrate-server-to-server' ),
+			'wp-fastest-cache/wpFastestCache.php'   => __( 'WP Fastest Cache — clear cache before migration.', 'fast-migrate-server-to-server' ),
+			'wp-super-cache/wp-cache.php'           => __( 'WP Super Cache — clear cache before migration.', 'fast-migrate-server-to-server' ),
+			'comet-cache/comet-cache.php'           => __( 'Comet Cache — clear cache before migration.', 'fast-migrate-server-to-server' ),
+			'all-in-one-wp-security/wp-security.php' => __( 'All In One WP Security — may block requests. Temporarily disable.', 'fast-migrate-server-to-server' ),
+			'better-wp-security/better-wp-security.php' => __( 'Better WP Security — may block requests. Temporarily disable.', 'fast-migrate-server-to-server' ),
+		);
+
+		$active_plugins = get_option( 'active_plugins', array() );
+		$conflicts      = array();
+
+		foreach ( (array) $active_plugins as $plugin ) {
+			if ( isset( $known_problematic[ $plugin ] ) ) {
+				$conflicts[] = $known_problematic[ $plugin ];
+			}
+		}
+
+		return $conflicts;
+	}
 }

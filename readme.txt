@@ -2,9 +2,9 @@
 Contributors: hostwp.io
 Tags: migration, migrate, clone, backup, wordpress migration
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,6 +53,9 @@ FastMigrate is what we built for ourselves — **now free for everyone. Works be
 * **Exclusions** - skip heavy folders, specific root files, or database tables.
 * **WP-CLI support** - `wp hostwpio-fm backup`, `wp hostwpio-fm migrate <key>`, `wp hostwpio-fm status`.
 * **Clean uninstall** - removes every folder, file, and database table it created.
+* **Email notifications** - get notified when migration completes or fails, with stats.
+* **Plugin conflict detection** - warns about security/caching plugins that may interfere.
+* **Error recovery guidance** - step-by-step fix instructions for common errors.
 
 == Installation ==
 
@@ -99,10 +102,14 @@ No - Multisite is not supported in this version. FastMigrate works with single-s
 
 = Can I migrate from a localhost site to a live host? =
 
-Yes - but only in one direction. The destination server must be able to REACH the source server directly.
+Yes - but only in one direction. The destination server must be able to reach the source server directly.
 
 - Migrating FROM a live host TO localhost works fine (the localhost destination can connect to the public source).
 - Migrating FROM localhost TO a live host requires making the localhost temporarily reachable (e.g. via ngrok or LocalWP Live Link) so the live destination server can connect to it and pull the backup.
+
+= What happens if something goes wrong during migration? =
+
+Your source site is never modified — FastMigrate only reads from it. On the destination site, your previous database and files are kept in a rollback state until you click "Site looks good", so you can restore your original site with one-click rollback if needed.
 
 == Privacy ==
 
@@ -117,6 +124,16 @@ FastMigrate does not collect, store, or transmit any personal data to external s
 For full details, see the plugin source code - it's 100% open source (GPLv2+).
 
 == Changelog ==
+
+= 1.0.3 (Sep 04, 2026) =
+
+Added:
+* Email notifications: admins now receive an email when a migration completes or fails, including migration stats (size, duration, average speed).
+* Plugin conflict warnings: detects active security and caching plugins that may interfere with migration and shows actionable warnings before starting.
+* Error recovery guidance: common errors now show step-by-step fix instructions directly in the admin UI.
+
+Fixed:
+* Missing file: includes/dest/class-hostwpio-fm-golive.php is now properly included in the plugin package.
 
 = 1.0.2 (Aug 18, 2026) =
 
